@@ -105,6 +105,36 @@ def analyze(
 
 
 @app.command()
+def weight_backtest(
+    ticker: str = typer.Argument(..., help="Single stock ticker, e.g. AAPL"),
+    start: str = typer.Option(..., "--start", help="Start date for the first analysis, YYYY-MM-DD"),
+    end: str = typer.Option(..., "--end", help="Last valuation date, YYYY-MM-DD"),
+    cash: float = typer.Option(10000.0, "--cash", help="Initial capital in USD"),
+    analysts: str = typer.Option("market,news", "--analysts", help="Analysts to run"),
+    probability_sizing: bool = typer.Option(
+        False, "--probability-sizing", help="Convert the model's upside probability to a signed weight.",
+    ),
+):
+    """Simulate a weekly, agent-sized single-stock portfolio."""
+    from tradingagents.weight_backtest import run_weight_backtest
+
+    try:
+        chosen = parse_analysts(analysts, AssetType.STOCK)
+        path, rows, final, last = run_weight_backtest(
+            ticker, start, end, DEFAULT_CONFIG, initial_cash=cash,
+            analysts=[a.value for a in chosen],
+            progress=lambda day: console.print(f"Analyzing {ticker} on {day}..."),
+            probability_sizing=probability_sizing,
+        )
+    except Exception as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        raise typer.Exit(code=1) from None
+    console.print(f"Final value on {last}: ${final:,.2f}; return: {(final / cash - 1):+.2%}")
+    trade_count = sum(row["trade_quantity"] != 0 for row in rows)
+    console.print(f"Trades: {trade_count}. Decisions: {len(rows) - 1}. Details: {path}")
+
+
+@app.command()
 def backtest(
     tickers: str = typer.Argument(..., help="Comma-separated tickers, e.g. NVDA,AAPL"),
     start: str = typer.Option(..., "--start", help="First analysis date, YYYY-MM-DD"),

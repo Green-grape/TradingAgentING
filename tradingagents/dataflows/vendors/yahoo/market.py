@@ -263,6 +263,16 @@ def get_stockstats_indicator(
     return str(indicator_value)
 
 
+def get_open_close(symbol: str, start_date: str, end_date: str) -> pd.DataFrame:
+    """Consistently adjusted daily open and close, end date exclusive."""
+    canonical = normalize_symbol(symbol)
+    history = yf_retry(lambda: yf.Ticker(canonical).history(
+        start=start_date, end=end_date, auto_adjust=True, actions=False))
+    if history is None or not {"Open", "Close"}.issubset(history.columns):
+        return pd.DataFrame(columns=["Open", "Close"])
+    return history[["Open", "Close"]]
+
+
 def get_closes(symbol: str, start_date: str, end_date: str) -> pd.Series:
     """Daily closes from ``start_date`` up to, not including, ``end_date``."""
     canonical = normalize_symbol(symbol)

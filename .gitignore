@@ -221,3 +221,30 @@ __marimo__/
 # Enterprise env file (secrets) and generated run reports
 .env.enterprise
 reports/
+
+# 로컬 실행 환경과 비밀 설정
+.DS_Store
+/.venv-wsl/
+/.vscode/
+.env.*
+!.env.example
+!.env.enterprise.example
+
+# 백테스트 입력과 실행 상태
+/stocktwits_data/
+/.tradingagent/
+/.tradingagents/
+/data/
+
+# 데이터 추출물과 실험 산출물
+/backtest_ready/targets/*.xlsx
+/backtest_ready/stocktwit/*.zip
+/backtest_ready/stocktwit/audit/
+/wrds/notes/
+/test_codes/*_results/
+/test_codes/*_validation/
+/AAPL_balance_sheet.json
+/AAPL_cashflow.json
+/AAPL_income_statement.json
+/_workspace/
+/y/

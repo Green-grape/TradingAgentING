@@ -65,6 +65,34 @@ def test_a_us_filer_resolves_to_its_cik():
 
 
 @pytest.mark.unit
+def test_xom_statement_preserves_predecessor_periods_and_prefers_successor(monkeypatch):
+    predecessor = [
+        _fact("2025-12-31", 1_000_000, "2026-02-18"),
+        _fact("2026-03-31", 2_000_000, "2026-05-04", form="10-Q"),
+        _fact("2026-03-31", 8_000_000, "2026-07-03", form="10-Q/A"),
+    ]
+    successor = [
+        _fact("2026-03-31", 3_000_000, "2026-08-03", form="10-Q"),
+        _fact("2026-06-30", 4_000_000, "2026-08-03", form="10-Q"),
+    ]
+
+    def fetch(url):
+        rows = predecessor if "0000034088" in url else successor
+        return {"facts": {"us-gaap": {"Assets": {"units": {"USD": rows}}}}}
+
+    monkeypatch.setattr(sec_edgar, "cik_for", lambda _: "0002115436")
+    monkeypatch.setattr(sec_edgar, "_fetch_json", fetch)
+    for day in ("2026-06-30", "2026-07-02", "2026-07-24"):
+        before = sec_edgar.get_balance_sheet("XOM", as_of_date=day)
+        assert "2026-03-31,2\n" in before
+        assert "2026-06-30,4\n" not in before
+    after = sec_edgar.get_balance_sheet("XOM", as_of_date="2026-08-04")
+    assert "2025-12-31,1\n" in after
+    assert "2026-03-31,3\n" in after
+    assert "2026-06-30,4\n" in after
+
+
+@pytest.mark.unit
 def test_a_non_filer_is_reported_as_such_not_as_missing_data():
     with pytest.raises(NoMarketDataError, match="not a US SEC filer"):
         sec_edgar.get_balance_sheet("0700.HK", "annual", "2026-01-01")
@@ -223,7 +251,7 @@ def test_the_default_identification_names_the_package_version(monkeypatch):
     import tradingagents
 
     monkeypatch.delenv("SEC_EDGAR_USER_AGENT", raising=False)
-    assert sec_edgar._user_agent() == f"TradingAgents/{tradingagents.__version__} (contact@example.com)"
+    assert sec_edgar._user_agent() == f"TradingAgents/{tradingagents.__version__} (juho13729@gmail.com)"
 
 
 @pytest.mark.unit

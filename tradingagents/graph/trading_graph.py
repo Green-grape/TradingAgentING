@@ -98,6 +98,8 @@ class TradingAgentsGraph:
             self.deep_thinking_llm,
             self.conditional_logic,
             max_tool_rounds,
+            weight_backtest=self.config.get("weight_backtest", False),
+            probability_sizing=self.config.get("probability_sizing", False),
         )
 
         self.propagator = Propagator(
@@ -161,6 +163,7 @@ class TradingAgentsGraph:
             # before the Memory Log step would resume without the lessons.
             "analysts=parallel",
             "memory=parallel",
+            "sec_earnings=shared",
             f"settings={digest}",
         ])
 
@@ -462,6 +465,9 @@ class TradingAgentsGraph:
             "investment_plan": final_state["investment_plan"],
             "final_trade_decision": final_state["final_trade_decision"],
             "final_rating": run_rating(final_state),
+            "final_target_weight": final_state.get("final_target_weight"),
+            "final_probability_up": final_state.get("final_probability_up"),
+            "sec_earnings": final_state.get("sec_earnings", ""),
             "run_settings": self.run_settings(),
         }
 

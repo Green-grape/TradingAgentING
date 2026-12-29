@@ -42,10 +42,13 @@ def test_yfinance_insider_without_a_date_is_unfiltered():
 
 
 @pytest.mark.unit
-def test_polymarket_withholds_live_odds_from_a_historical_run():
-    with mock.patch.object(polymarket, "_request", side_effect=AssertionError("must not fetch")):
+def test_polymarket_searches_for_historical_markets_without_falling_back_to_live():
+    with mock.patch.object(polymarket, "_request", return_value={"events": []}) as req:
         out = polymarket.get_prediction_markets("Fed rate cut", as_of_date="2025-06-01")
-    assert "withheld" in out
+    assert "Historical as of 2025-06-01" in out
+    assert "No matching markets with usable trade volume" in out
+    assert req.call_args.args[1]["keep_closed_markets"] == 1
+    req.assert_called_once()
 
 
 @pytest.mark.unit

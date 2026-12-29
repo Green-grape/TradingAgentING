@@ -23,7 +23,7 @@ from tradingagents.agents.analysts import sentiment_analyst
 from tradingagents.dataflows import router
 from tradingagents.dataflows.vendors.yahoo import market as yahoo_market, snapshot
 from tradingagents.default_config import DEFAULT_CONFIG
-from tradingagents.graph import trading_graph
+from tradingagents.graph import setup, trading_graph
 
 TRADE_DATE = "2026-01-09"
 
@@ -32,6 +32,7 @@ TRADE_DATE = "2026-01-09"
 TEXT = "Report.\n\n**Rating**: Overweight\n\nFINAL TRANSACTION PROPOSAL: **BUY**"
 
 STRUCTURED = {
+    schemas.UpsideForecast: schemas.UpsideForecast(probability_up=0.6),
     schemas.ResearchPlan: schemas.ResearchPlan(
         recommendation=schemas.PortfolioRating.OVERWEIGHT, rationale="r", strategic_actions="a"),
     schemas.TraderProposal: schemas.TraderProposal(action=schemas.TraderAction.BUY, reasoning="r"),
@@ -115,6 +116,7 @@ def offline(monkeypatch, tmp_path):
                         lambda *a, **k: called.add("ohlcv") or prices.copy())
     monkeypatch.setattr(sentiment_analyst, "fetch_stocktwits_messages", lambda *a, **k: "no posts")
     monkeypatch.setattr(sentiment_analyst, "fetch_reddit_posts", lambda *a, **k: "no posts")
+    monkeypatch.setattr(setup, "get_sec_earnings", lambda *a: "")
     monkeypatch.setattr(yahoo_market.yf, "Ticker", lambda s: type("T", (), {"info": {"longName": "NVIDIA"}})())
     context._identity.cache_clear()
     return called
@@ -145,6 +147,45 @@ def test_a_full_run_reaches_a_logged_decision(tmp_path, monkeypatch, offline, st
                     "get_insider_transactions", "ohlcv"}
     assert offline == tool_methods
     assert [e["rating"] for e in graph.memory_log.load_entries()] == ["Overweight"]
+
+
+@pytest.mark.unit
+def test_probability_sizing_graph_emits_probability(tmp_path, monkeypatch, offline):
+    graph = _graph(
+        tmp_path, monkeypatch, ScriptedModel(structured=True),
+        weight_backtest=True, probability_sizing=True,
+    )
+
+    state, signal = graph.propagate("NVDA", TRADE_DATE)
+
+    assert signal == "Buy"
+    assert state["final_probability_up"] == 0.6
+    assert state.get("final_target_weight") is None
+    assert "**Probability Up**: 0.6" in state["final_trade_decision"]
+
+
+@pytest.mark.unit
+def test_official_earnings_reaches_both_analysts_and_pm(tmp_path, monkeypatch, offline):
+    evidence = "Test SEC exhibit: adjusted EPS guidance of $19.50 to $20.00"
+    fetches = []
+    monkeypatch.setattr(setup, "get_sec_earnings",
+                        lambda ticker, as_of: fetches.append((ticker, as_of)) or evidence)
+    prompts = []
+    generate = ScriptedModel._generate
+
+    def record_prompt(self, messages, *args, **kwargs):
+        prompts.append(str(messages[0].content))
+        return generate(self, messages, *args, **kwargs)
+
+    monkeypatch.setattr(ScriptedModel, "_generate", record_prompt)
+    graph = _graph(tmp_path, monkeypatch, ScriptedModel())
+    state, _ = graph.propagate("NVDA", TRADE_DATE)
+
+    assert fetches == [("NVDA", TRADE_DATE)]
+    assert state["sec_earnings"] == evidence
+    for marker in ("Item 2.02 exhibit for the announced quarter",
+                   "news researcher", "As the Portfolio Manager"):
+        assert any(marker in prompt and evidence in prompt for prompt in prompts)
 
 
 @pytest.mark.unit
@@ -222,7 +263,10 @@ def test_a_streamed_run_reads_its_own_graph_config(tmp_path, monkeypatch, offlin
     its tools, and the graph's config must not reach the caller between steps."""
     from tradingagents.dataflows.config import get_config, set_config
 
-    graph = _graph(tmp_path, monkeypatch, ScriptedModel(), output_language="French")
+    graph = _graph(
+        tmp_path, monkeypatch, ScriptedModel(), output_language="French",
+        tool_vendors={"get_stock_data": "yfinance"},
+    )
     set_config({"output_language": "German"})
     seen = []
     monkeypatch.setitem(router.VENDOR_METHODS["get_stock_data"], "yfinance",

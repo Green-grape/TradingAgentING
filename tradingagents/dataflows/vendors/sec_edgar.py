@@ -22,7 +22,7 @@ import logging
 import math
 import os
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import requests
@@ -31,6 +31,7 @@ from tradingagents import __version__
 from tradingagents.dataflows.config import get_config
 from tradingagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
 from tradingagents.dataflows.files import replace_file
+from tradingagents.dataflows.vendors.sec_filing_exceptions import issuer_history
 
 logger = logging.getLogger(__name__)
 
@@ -95,12 +96,12 @@ def _user_agent() -> str:
 
     www.sec.gov, which serves the ticker map, refuses a User-Agent carrying no
     contact address: a client name alone or with a project URL gets 403, one
-    with an address gets 200. So the default carries a placeholder address and
+    with an address gets 200. So the default carries the configured project contact and
     the package version. Set SEC_EDGAR_USER_AGENT to your own name and address
     so SEC can reach you about your traffic rather than the project.
     """
     configured = os.getenv("SEC_EDGAR_USER_AGENT", "").strip()
-    return configured or f"TradingAgents/{__version__} (contact@example.com)"
+    return configured or f"TradingAgents/{__version__} (juho13729@gmail.com)"
 
 
 
@@ -194,11 +195,6 @@ def _statement(kind: str, ticker: str, freq: str, as_of_date: str, title: str) -
     if cik is None:
         raise NoMarketDataError(ticker, ticker, "not a US SEC filer")
 
-    facts = _cached_json(_FACTS_URL.format(cik=cik), f"CIK{cik}.json")
-    us_gaap = (facts.get("facts") or {}).get("us-gaap")
-    if not us_gaap:
-        raise NoMarketDataError(ticker, ticker, "US filer with no us-gaap facts")
-
     quarterly = freq.lower() == "quarterly"
     if quarterly:
         spans = (_SPANS["quarterly"], *((low, high) for low, high, _ in _YEAR_TO_DATE))
@@ -206,7 +202,29 @@ def _statement(kind: str, ticker: str, freq: str, as_of_date: str, title: str) -
     else:
         spans, names = (_SPANS["annual"],), [""]
     forms = () if quarterly else _ANNUAL_FORMS
-    lines = {label: _as_of(us_gaap, tags, as_of_date, spans, forms) for label, tags in _STATEMENTS[kind]}
+    lines = {label: ({}, "USD") for label, _ in _STATEMENTS[kind]}
+    cutoff = date.fromisoformat(as_of_date) + timedelta(days=1)
+    has_gaap = False
+    for issuer, issuer_cutoff in issuer_history(ticker, int(cik), cutoff):
+        issuer_id = f"{issuer:010d}"
+        try:
+            facts = _cached_json(_FACTS_URL.format(cik=issuer_id), f"CIK{issuer_id}.json")
+        except VendorUnavailableError:
+            if any(values for values, _ in lines.values()):
+                break   # Older history is optional when successor data is available.
+            raise
+        us_gaap = (facts.get("facts") or {}).get("us-gaap")
+        if not us_gaap:
+            continue
+        has_gaap = True
+        filed_by = (issuer_cutoff - timedelta(days=1)).isoformat()
+        for label, tags in _STATEMENTS[kind]:
+            values, unit = _as_of(us_gaap, tags, filed_by, spans, forms)
+            preferred, preferred_unit = lines[label]
+            if not preferred or unit == preferred_unit:
+                lines[label] = ({**values, **preferred}, unit)
+    if not has_gaap:
+        raise NoMarketDataError(ticker, ticker, "US filer with no us-gaap facts")
     # Each row takes the shortest span it reports for a period, and a column
     # holds one span of one period, so a row filed only to date keeps its figure
     # beside a row filed by quarter.

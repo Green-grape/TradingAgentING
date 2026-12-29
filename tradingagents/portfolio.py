@@ -36,6 +36,9 @@ class PortfolioContext(BaseModel):
     cash: float | None = Field(default=None, description="Free cash available")
     currency: str | None = Field(default=None, description="Currency label for cash and prices")
     positions: list[Position] = Field(default_factory=list)
+    current_price: float | None = Field(default=None, gt=0)
+    equity: float | None = Field(default=None, gt=0)
+    current_weight: float | None = None
 
     def positions_in(self, ticker: str) -> list[Position]:
         """The holdings of the instrument the run prices for ``ticker``, under any
@@ -62,6 +65,12 @@ class PortfolioContext(BaseModel):
             lines.append(f"- No current position in {symbol}")
         if self.cash is not None:
             lines.append(f"- Cash available: {self.cash:,.2f}{' ' + self.currency if self.currency else ''}")
+        if self.current_price is not None:
+            lines.append(f"- Current price: {self.current_price:.4f}")
+        if self.equity is not None:
+            lines.append(f"- Portfolio equity: {self.equity:.2f}")
+        if self.current_weight is not None:
+            lines.append(f"- Current signed portfolio weight: {self.current_weight:.6f}")
         others = [p for p in self.positions if all(p is not h for h in held)]
         if others:
             lines.append("- Other positions: " + ", ".join(f"{p.ticker.upper()} {p.quantity:,.4g}" for p in others))

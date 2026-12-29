@@ -275,11 +275,11 @@ def get_prediction_markets(
     trade_date: Annotated[str, InjectedState("trade_date")] = "",
 ) -> str:
     """
-    Retrieve live, market-implied probabilities for forward-looking events from
+    Retrieve market-implied probabilities as of the analysis date from
     prediction markets (Polymarket): Fed decisions, recession, elections,
     geopolitics, crypto. Returns the most-traded open markets matching the
-    topic, each with its implied probability, traded volume, resolution date,
-    and recent move. Uses the configured prediction_markets vendor.
+    topic, with odds and volume through the analysis cutoff for historical runs.
+    Uses the configured prediction_markets vendor.
 
     Args:
         topic (str): Event keyword(s) to search

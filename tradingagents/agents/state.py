@@ -49,6 +49,7 @@ class AgentState(MessagesState):
     trade_date: Annotated[str, "The analysis date; data is served as of it"]
 
     # research step
+    sec_earnings: Annotated[str, "Official SEC earnings release available at the start of the analysis date"]
     market_report: Annotated[str, "Report from the Market Analyst"]
     sentiment_report: Annotated[str, "Report from the Sentiment Analyst"]
     news_report: Annotated[str, "Report from the News Analyst on company and world news"]
@@ -67,6 +68,8 @@ class AgentState(MessagesState):
         RiskDebateState, "Current state of the debate on evaluating risk"
     ]
     final_trade_decision: Annotated[str, "Final decision from the Portfolio Manager"]
+    final_target_weight: Annotated[float | None, "PM target signed exposure as a fraction of equity"]
+    final_probability_up: Annotated[float | None, "PM probability of a positive five-session return"]
     final_rating: Annotated[str, "The Portfolio Manager's 5-tier rating, or REVIEW when it has none"]
     past_context: Annotated[str, "Memory log context for the Portfolio Manager (same-ticker decisions + cross-ticker lessons), written by the Memory Log step"]
     memory_note: Annotated[str, "What the Memory Log step could not settle or read this run, for the report; empty when all went well"]

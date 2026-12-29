@@ -295,6 +295,12 @@ See `tradingagents/default_config.py` for all configuration options.
 
 ### Fundamentals as filed
 
+`get_fundamentals` defaults to `sec_fmp` for SEC 10-K and 10-Q filers. It uses the start of the requested date in New York as an exclusive cutoff. EdgarTools supplies the company identity and filed financials. With `FMP_API_KEY`, FMP adds dated prices, market caps, dividends, analyst grades from completed months, and published target updates. A subscription with TipRanks point-in-time access can also supply the consensus target. Each JSON result includes `Sources`, `Calculations`, `MissingFields`, and `MarketDataStatus`. Company profile, share float, and earnings forecasts without verified historical vintages are omitted.
+
+Set `tool_vendors["get_fundamentals"]` to `"sec_edgar"` for a filings-only overview or select `"alpha_vantage"` or `"yfinance"` for their vendor-specific overview. The detailed field mapping and comparison are in [SEC and FMP overview verification](test_codes/sec_fmp_overview_comparison.md).
+
+Set `SHARADAR_API_KEY` to enable a fallback in `sec_fmp`. Sharadar corporate actions and unadjusted closes can fill verified dividend gaps. Sharadar fundamentals must agree with the SEC filing date, reporting period, and independently available SEC inputs. Valuation formulas use SEC financials and share counts with compatible session prices. The same JSON includes the fallback's sources and availability.
+
 US company statements come from SEC EDGAR, which records the date every figure was filed. A run dated in the past reads the statements exactly as they stood that day: a fiscal year that has ended but has not been filed yet is not served, and a figure restated later still reads as first reported. Apple's 2008 total assets were filed as $39.6B and restated to $36.2B in 2010, so a run dated in between reads $39.6B. EDGAR needs no account or API key.
 
 Other companies' statements come from Yahoo Finance, which dates a statement by the period it covers rather than by when it was published. A run dated today reads them; a run dated in the past is told they are withheld, since Yahoo cannot say which figures were public by then.
@@ -360,6 +366,24 @@ _, decision = ta.propagate("NVDA", "2026-09-01")
 
 ## Evaluating decisions over time
 
+For a single-stock portfolio with an agent-selected signed target
+weight, use `tradingagents weight-backtest AAPL --start 2026-01-03 --end 2026-12-09 --cash 10000`.
+The portfolio starts in cash. The agent analyzes at the first available close and
+at the last session of each completed week. Each decision sets a long, flat, or
+short target in one rebalance at the next session's open.
+The simulation uses adjusted prices and fractional shares, with no transaction
+or short borrowing costs. Its CSV records each decision and trade. It makes LLM
+and market-data requests and requires a provider that supports structured output. Historical news and
+other inputs may be incomplete; results are not necessarily repeatable.
+
+Add `--probability-sizing` to forecast the probability of a positive adjusted
+open-to-open return over five trading sessions, starting at the next open.
+The CSV records `probability_up` and the signed target weight
+`2 * Phi((p - 0.5) / sqrt(p * (1 - p))) - 1`, where Phi is the standard normal
+CDF. A forecast of 0.5 sets a flat target. The endpoint probabilities 0 and 1
+map to full short and full long exposure, respectively. The forecast horizon is
+fixed even when holidays or the initial decision change the rebalancing interval.
+
 One run gives one decision, which cannot tell you whether the system decides well. `run_backtest` runs the same pipeline over a grid of tickers and dates, writes to a memory log of its own, and scores the decisions whose holding window has since traded.
 
 ```python
@@ -384,7 +408,7 @@ TradingAgents is LLM-driven, so two runs of the same ticker and date can differ.
 
 Language model sampling is non-deterministic. Even at a fixed temperature, providers do not guarantee byte-identical output across calls, and reasoning models (the default GPT-6 family, and any thinking-mode model) vary the most because their internal reasoning is itself sampled.
 
-Live data moves. News, StockTwits, and Reddit return different content as time passes, so a run today sees different inputs than a run last week even for the same historical trade date. Pin the analysis date to hold the price and indicator window fixed, but the social and news sources still reflect "now".
+Live data moves. Recent news and Reddit feeds can return different inputs on repeated runs for the same date. Historical StockTwits runs use saved messages as described below.
 
 To reduce variation you can lower the sampling temperature. Set `temperature` in your config (or `TRADINGAGENTS_TEMPERATURE` in `.env`); lower values make models that honor it more repeatable. The current curated models are reasoning-first and largely ignore temperature, so for tighter reproducibility name a non-reasoning model in your config, or in `TRADINGAGENTS_DEEP_THINK_LLM` and `TRADINGAGENTS_QUICK_THINK_LLM`. Any model ID your provider serves is accepted, whether or not the picker lists it.
 
@@ -397,6 +421,53 @@ config["temperature"] = 0.0
 ```
 
 What does not vary anymore: the analyzed company identity is resolved deterministically from the ticker before any agent runs, and the market analyst grounds exact price and indicator claims in a verified data snapshot. Earlier reports of "different companies" or fabricated price levels across runs are addressed by these two mechanisms.
+
+### Restore local backtest data after cloning
+
+Install the project from the new checkout using the [setup instructions](#installation).
+From the repository root, create a local configuration with `cp .env.example .env`.
+Fill in the credentials and provider settings for your run in `.env`.
+
+1. Restore the StockTwits snapshot from your backup to `stocktwits_data/` at the
+   repository root. Keep the original layout, such as
+   `stocktwits_data/AAPL/page_00001.json`. If the archive is stored elsewhere,
+   set `TRADINGAGENTS_STOCKTWITS_ARCHIVE_DIR=/absolute/path/to/stocktwits_data` in
+   `.env`. Historical StockTwits requests use this archive exclusively and
+   report missing coverage if the relevant pages are unavailable.
+2. If the run used a Sharadar TICKERS snapshot, restore the same JSON file and
+   set `SHARADAR_TICKERS_ARCHIVE=/absolute/path/to/sharadar-tickers.json` in
+   `.env`. Keep Capital IQ spreadsheets and WRDS extracts used for universe
+   selection in a local directory such as `data/` or in a private backup.
+   Pass the saved ticker list as a comma-separated CLI argument when rerunning
+   the grid.
+3. Set the paths below in `.env` to keep run output and cache in the checkout.
+   Run the CLI from the repository root when using these relative paths.
+   With these settings unset, the CLI uses `~/.tradingagents/`.
+
+   ```dotenv
+   TRADINGAGENTS_RESULTS_DIR=.tradingagent/results
+   TRADINGAGENTS_CACHE_DIR=.tradingagent/cache
+   TRADINGAGENTS_MEMORY_LOG_PATH=.tradingagent/memory
+   ```
+
+   Grid runs write to `<results_dir>/backtest/<run_id>/`. To continue a saved
+   grid, restore that directory, including `trading_memory.md`, and repeat the
+   original command with `--run-id <run_id>`. Weight runs write their reports,
+   memory, and `trades.csv` to `<results_dir>/weight_backtest/<run_id>/`.
+
+Keep the raw archives and run directories in a private backup. Save the commit
+ID, run command, and input snapshot version or checksum alongside any results
+you want to reproduce.
+
+### StockTwits history
+
+StockTwits windows with an end date before today UTC read only the local archive. To approximate a single live response for pipeline testing, they select up to 30 posts published by the requested end date, then apply the date filter and optional screening. Older posts do not replace filtered or rejected posts. Historical coverage describes the observed archive interval. Undated requests use the live symbol stream. A current window with a start before today also checks for saved messages, then combines any overlapping archive data with one live response. The live response's actual message range determines how far back it reaches. Archive data remains usable if the live request fails.
+
+The archive defaults to `stocktwits_data/<StockTwits symbol>/page_*.json` next to the repository's `tradingagents` package. Set `stocktwits_archive_dir` in the run configuration or `TRADINGAGENTS_STOCKTWITS_ARCHIVE_DIR` in the environment to use a different directory. Relative paths resolve from the project root. The collector caches up to four symbol indexes per process. Added and atomically replaced pages refresh the index on the next read. Restart the process after editing existing pages in place.
+
+Coverage describes the saved stream. Consecutive page numbers and matching request and response cursors must connect pages before their date ranges can be treated as continuous. The first page's collection time bounds the newest observed period. Even when the last page reports no more results, the provider's retention horizon may be unknown. Missing or incomplete coverage is reported explicitly.
+
+The backtest interface accepts calendar dates and includes each date through the end of the UTC day. Intraday decisions require an earlier date or a separate timestamp-aware input. Publication times determine which posts qualify, and duplicates use the earliest available archived copy. The collector uses the message body, username and user sentiment tag. Retrospective archives can contain edits or omit deleted and selectively retained posts, which limits point-in-time reconstruction.
 
 Backtest results are not guaranteed to match any published figure. Returns depend on the model, the temperature, the date range, data quality, and the sampling above. Treat the framework as a research scaffold for studying multi-agent analysis, not as a strategy with a fixed, replicable return.
 

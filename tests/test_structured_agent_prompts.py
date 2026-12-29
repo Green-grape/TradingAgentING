@@ -79,7 +79,8 @@ def test_research_manager_prompt_states_constraint():
 
 
 @pytest.mark.unit
-def test_portfolio_manager_prompt_states_constraint():
+@pytest.mark.parametrize("weight_backtest", [False, True])
+def test_portfolio_manager_prompt_states_constraint(weight_backtest):
     from tradingagents.agents.schemas import PortfolioDecision, PortfolioRating
 
     captured = {}
@@ -97,13 +98,18 @@ def test_portfolio_manager_prompt_states_constraint():
         "current_conservative_response": "", "current_neutral_response": "",
         "latest_speaker": "Neutral", "count": 1,
     }
-    create_portfolio_manager(llm)({
+    create_portfolio_manager(llm, weight_backtest=weight_backtest)({
         "company_of_interest": "NVDA",
         "risk_debate_state": risk,
         "investment_plan": "plan",
         "trader_investment_plan": "trader plan",
     })
-    assert NO_EXTERNAL_TOOLS in _prompt_text(captured["prompt"])
+    prompt = _prompt_text(captured["prompt"])
+    assert NO_EXTERNAL_TOOLS in prompt
+    assert ("rebalance once at the next trading session's open" in prompt) == weight_backtest
+    if weight_backtest:
+        assert "share or dollar quantities, separate orders, staged execution" in prompt
+        assert "zero to stay in cash, or negative for a new short" in prompt
 
 
 @pytest.mark.unit

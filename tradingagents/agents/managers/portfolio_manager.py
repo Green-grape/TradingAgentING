@@ -16,11 +16,23 @@ from tradingagents.agents.context import (
     get_portfolio_context_from_state,
 )
 from tradingagents.agents.rating import parse_rating
-from tradingagents.agents.schemas import PortfolioDecision, render_pm_decision
-from tradingagents.agents.structured import NO_EXTERNAL_TOOLS, bind_structured, invoke_structured
+from tradingagents.agents.schemas import (
+    PortfolioDecision,
+    UpsideForecast,
+    render_pm_decision,
+)
+from tradingagents.agents.structured import (
+    NO_EXTERNAL_TOOLS,
+    bind_structured,
+    invoke_structured,
+)
 
 
-def create_portfolio_manager(llm):
+def create_portfolio_manager(
+    llm, *, weight_backtest: bool = False, probability_sizing: bool = False
+):
+    if probability_sizing:
+        return create_probability_forecaster(llm)
     structured_llm = bind_structured(llm, PortfolioDecision, "Portfolio Manager")
 
     def portfolio_manager_node(state) -> dict:
@@ -33,6 +45,29 @@ def create_portfolio_manager(llm):
         trader_plan = state["trader_investment_plan"]
 
         past_context = state.get("past_context", "")
+        execution_instructions = ""
+        if weight_backtest:
+            execution_instructions = """
+The simulator uses only the structured target_weight to rebalance once at the next trading session's open.
+Set target_weight to a single number for the desired exposure after that rebalance. From an all-cash
+portfolio, choose positive for a new long, zero to stay in cash, or negative for a new short.
+The Target Weight line displays the exact value from target_weight. Describe the next-open decision
+in the Executive Summary and explain its rationale in the Investment Thesis. Keep the direction consistent
+with target_weight and the current portfolio. Do not repeat the numeric target in prose or give a range,
+share or dollar quantities, separate orders, staged execution, or another execution time. Treat any
+price levels or future events as evidence for reassessment at a later decision, not as order triggers.
+"""
+        sec_earnings = state.get("sec_earnings", "")
+        earnings_context = ""
+        if sec_earnings:
+            earnings_context = f"""
+Official SEC earnings evidence:
+{sec_earnings}
+
+Use the dated Item 2.02 exhibit to resolve conflicts about reported results or management guidance.
+An earlier 10-Q does not invalidate a newer release. Distinguish reported results from adjusted
+figures and forward guidance. Explain the release's effect on the decision when it is material.
+"""
         lessons_line = (
             f"- Lessons from prior decisions and outcomes:\n{past_context}\n"
             if past_context
@@ -47,17 +82,20 @@ def create_portfolio_manager(llm):
 
 ---
 
+Choose a target signed position weight between -1 (full short) and 1 (full long), as a fraction of portfolio equity; 0 means flat. Base it on the current portfolio when provided. The target weight governs the position. Hold means retain the current exposure; Sell may include a short position.
+{execution_instructions}
+
 **Rating Scale** (use exactly one):
 - **Buy**: Strong conviction to enter or add to position
-- **Overweight**: Favorable outlook, gradually increase exposure
+- **Overweight**: Favorable outlook, increase exposure
 - **Hold**: Maintain current position, no action needed
 - **Underweight**: Reduce exposure, take partial profits
-- **Sell**: Exit position or avoid entry
+- **Sell**: Exit, avoid entry, or establish a short position
 
 **Context:**
 - Research Manager's investment plan: **{research_plan}**
 - Trader's transaction proposal: **{trader_plan}**
-{lessons_line}
+{lessons_line}{earnings_context}
 **Risk Analysts Debate History:**
 {history}
 
@@ -81,9 +119,11 @@ Write these sections, in this order, starting with the rating on its own line:
         if decision is not None:
             final_trade_decision = render_pm_decision(decision)
             final_rating = decision.rating.value
+            final_target_weight = decision.target_weight
         else:
             final_trade_decision = llm.invoke(prompt).content
             final_rating = parse_rating(final_trade_decision)
+            final_target_weight = None
 
         new_risk_debate_state = {
             "history": risk_debate_state["history"],
@@ -91,8 +131,12 @@ Write these sections, in this order, starting with the rating on its own line:
             "conservative_history": risk_debate_state["conservative_history"],
             "neutral_history": risk_debate_state["neutral_history"],
             "latest_speaker": "Judge",
-            "current_aggressive_response": risk_debate_state["current_aggressive_response"],
-            "current_conservative_response": risk_debate_state["current_conservative_response"],
+            "current_aggressive_response": risk_debate_state[
+                "current_aggressive_response"
+            ],
+            "current_conservative_response": risk_debate_state[
+                "current_conservative_response"
+            ],
             "current_neutral_response": risk_debate_state["current_neutral_response"],
             "count": risk_debate_state["count"],
         }
@@ -101,6 +145,49 @@ Write these sections, in this order, starting with the rating on its own line:
             "risk_debate_state": new_risk_debate_state,
             "final_trade_decision": final_trade_decision,
             "final_rating": final_rating,
+            "final_target_weight": final_target_weight,
         }
 
     return portfolio_manager_node
+
+
+def create_probability_forecaster(llm):
+    structured_llm = bind_structured(
+        llm, UpsideForecast, "Portfolio Manager upside forecast"
+    )
+
+    def forecast(state) -> dict:
+        debate = state["risk_debate_state"]
+        prompt = f"""Estimate a single probability for {state['company_of_interest']}.
+Use only evidence available through the close of {state['trade_date']}.
+The event is that the adjusted opening price five trading sessions after the
+next session's open is strictly greater than the adjusted price at that next open.
+Forecast the asset's return without conditioning on current holdings.
+Return only probability_up as a number from 0 to 1. Use 0.5 when the evidence
+supports equal odds. Synthesize the evidence without treating a trade proposal
+or its position size as a probability.
+
+{get_instrument_context_from_state(state)}
+Research plan: {state['investment_plan']}
+Trader proposal: {state['trader_investment_plan']}
+Risk debate: {debate['history']}
+Official SEC earnings evidence: {state.get('sec_earnings', '')}
+
+{NO_EXTERNAL_TOOLS}"""
+        decision = invoke_structured(
+            structured_llm, prompt, "Portfolio Manager upside forecast"
+        )
+        if decision is None:
+            raise ValueError(
+                f"No valid PM upside probability for {state['trade_date']}; stopping"
+            )
+        probability = decision.probability_up
+        rating = "Buy" if probability > 0.5 else "Sell" if probability < 0.5 else "Hold"
+        return {
+            "risk_debate_state": {**debate, "latest_speaker": "Judge"},
+            "final_trade_decision": f"**Rating**: {rating}\n\n**Probability Up**: {probability}",
+            "final_rating": rating,
+            "final_probability_up": probability,
+        }
+
+    return forecast

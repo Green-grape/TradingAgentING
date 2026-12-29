@@ -10,6 +10,8 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "cryptography>=42.0",
+    "edgartools>=5.62.1,<6",
+    "exchange-calendars>=4.12",
     "langchain-core>=1.6.5",
     "langchain-anthropic>=1.7.4",
     "langchain-google-genai>=4.4.0",
@@ -28,6 +30,8 @@ dependencies = [
     "stockstats>=0.6.5",
     "typing-extensions>=4.14.0",
     "yfinance>=1.7.0",
+    "sqlalchemy>=2.1.9",
+    "psycopg>=3.3.9",
 ]
 
 [project.optional-dependencies]

@@ -22,6 +22,7 @@ from tradingagents.agents import (
 )
 from tradingagents.agents.analysts.turn import WRAP_UP
 from tradingagents.agents.state import AgentState
+from tradingagents.dataflows.vendors.sec_earnings import get_sec_earnings
 
 from .analyst_execution import build_analyst_execution_plan
 from .conditional_logic import ConditionalLogic
@@ -52,6 +53,7 @@ def _tools_or_done(state) -> str:
 
 def _analyst_graph(spec, agent, max_tool_rounds: int):
     """One analyst as a graph of its own: the model and its tools, on a private message history.
+    => 각 analyst 별로 조회결과랑 도구 호출을 제각각으로 설계한다.
 
     It returns only its report, so analysts running side by side never write the
     same key, and its tool calls never reach the other analysts' messages. After
@@ -68,7 +70,11 @@ def _analyst_graph(spec, agent, max_tool_rounds: int):
         return graph.compile()
 
     def calls(messages):
-        return [call["name"] for m in messages for call in (getattr(m, "tool_calls", None) or [])]
+        return [
+            call["name"]
+            for m in messages
+            for call in (getattr(m, "tool_calls", None) or [])
+        ]
 
     def rounds(messages) -> int:
         return sum(1 for m in messages if getattr(m, "tool_calls", None))
@@ -77,9 +83,16 @@ def _analyst_graph(spec, agent, max_tool_rounds: int):
         return "wrap_up" if rounds(state["messages"]) >= max_tool_rounds else "agent"
 
     def wrap_up(state):
-        repeated = ", ".join(f"{name} x{n}" for name, n in Counter(calls(state["messages"])).most_common())
-        logger.warning("%s used its %d tool rounds (%s); asking for its report",
-                       spec.agent_node, max_tool_rounds, repeated)
+        repeated = ", ".join(
+            f"{name} x{n}"
+            for name, n in Counter(calls(state["messages"])).most_common()
+        )
+        logger.warning(
+            "%s used its %d tool rounds (%s); asking for its report",
+            spec.agent_node,
+            max_tool_rounds,
+            repeated,
+        )
         return agent({**state, "messages": [*state["messages"], HumanMessage(WRAP_UP)]})
 
     graph.add_node("tools", ToolNode(list(spec.tools)))
@@ -99,15 +112,22 @@ class GraphSetup:
         deep_thinking_llm: Any,
         conditional_logic: ConditionalLogic,
         max_tool_rounds: int,
+        *,
+        weight_backtest: bool = False,
+        probability_sizing: bool = False,
     ):
         """Initialize with required components."""
         self.quick_thinking_llm = quick_thinking_llm
         self.deep_thinking_llm = deep_thinking_llm
         self.conditional_logic = conditional_logic
         self.max_tool_rounds = max_tool_rounds
+        self.weight_backtest = weight_backtest
+        self.probability_sizing = probability_sizing
 
     def setup_graph(
-        self, selected_analysts=("market", "social", "news", "fundamentals"), memory_node=None
+        self,
+        selected_analysts=("market", "social", "news", "fundamentals"),
+        memory_node=None,
     ):
         """Set up and compile the agent workflow graph.
 
@@ -126,7 +146,9 @@ class GraphSetup:
             "market": lambda: create_market_analyst(self.quick_thinking_llm),
             "social": lambda: create_sentiment_analyst(self.quick_thinking_llm),
             "news": lambda: create_news_analyst(self.quick_thinking_llm),
-            "fundamentals": lambda: create_fundamentals_analyst(self.quick_thinking_llm),
+            "fundamentals": lambda: create_fundamentals_analyst(
+                self.quick_thinking_llm
+            ),
         }
 
         bull_researcher_node = create_bull_researcher(self.quick_thinking_llm)
@@ -137,13 +159,20 @@ class GraphSetup:
         aggressive_analyst = create_aggressive_debator(self.quick_thinking_llm)
         neutral_analyst = create_neutral_debator(self.quick_thinking_llm)
         conservative_analyst = create_conservative_debator(self.quick_thinking_llm)
-        portfolio_manager_node = create_portfolio_manager(self.deep_thinking_llm)
+        portfolio_manager_node = create_portfolio_manager(
+            self.deep_thinking_llm, weight_backtest=self.weight_backtest,
+            probability_sizing=self.probability_sizing,
+        )
 
         workflow = StateGraph(AgentState)
 
         for spec in plan.specs:
-            workflow.add_node(spec.agent_node,
-                              _analyst_graph(spec, analyst_factories[spec.key](), self.max_tool_rounds))
+            workflow.add_node(
+                spec.agent_node,
+                _analyst_graph(
+                    spec, analyst_factories[spec.key](), self.max_tool_rounds
+                ),
+            )
 
         workflow.add_node("Bull Researcher", bull_researcher_node)
         workflow.add_node("Bear Researcher", bear_researcher_node)
@@ -158,11 +187,22 @@ class GraphSetup:
         # every one of them has filed its report. The memory log settles past
         # decisions alongside them: only the Portfolio Manager reads its lessons.
         first_steps = [spec.agent_node for spec in plan.specs]
+        earnings_readers = {
+            spec.agent_node for spec in plan.specs if spec.key in {"news", "fundamentals"}
+        }
+        if earnings_readers:
+            def load_sec_earnings(state):
+                if state.get("asset_type", "stock") != "stock":
+                    return {}
+                return {"sec_earnings": get_sec_earnings(state["company_of_interest"], state["trade_date"])}
+
+            workflow.add_node("SEC Earnings", load_sec_earnings)
+            workflow.add_edge(START, "SEC Earnings")
         if memory_node is not None:
             workflow.add_node("Memory Log", memory_node)
             first_steps.append("Memory Log")
         for node in first_steps:
-            workflow.add_edge(START, node)
+            workflow.add_edge("SEC Earnings" if node in earnings_readers else START, node)
         workflow.add_edge(first_steps, "Bull Researcher")
 
         # Both research-debate edges share the complete DEBATE_PATH_MAP (#1088).
@@ -175,7 +215,11 @@ class GraphSetup:
         workflow.add_edge("Research Manager", "Trader")
         workflow.add_edge("Trader", "Aggressive Analyst")
         # All three risk edges share the complete RISK_ANALYSIS_PATH_MAP (#1088).
-        for risk_node in ("Aggressive Analyst", "Conservative Analyst", "Neutral Analyst"):
+        for risk_node in (
+            "Aggressive Analyst",
+            "Conservative Analyst",
+            "Neutral Analyst",
+        ):
             workflow.add_conditional_edges(
                 risk_node,
                 self.conditional_logic.should_continue_risk_analysis,

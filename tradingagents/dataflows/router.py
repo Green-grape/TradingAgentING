@@ -6,6 +6,7 @@ from tradingagents.dataflows.errors import (
     VendorNotConfiguredError,
     VendorUnavailableError,
 )
+from tradingagents.dataflows.fmp import get_insider_transactions as get_fmp_insider_transactions
 from tradingagents.dataflows.vendors.alpha_vantage import (
     get_balance_sheet as get_alpha_vantage_balance_sheet,
     get_cashflow as get_alpha_vantage_cashflow,
@@ -26,6 +27,10 @@ from tradingagents.dataflows.vendors.sec_edgar import (
     get_cashflow as get_sec_edgar_cashflow,
     get_income_statement as get_sec_edgar_income_statement,
 )
+from tradingagents.dataflows.vendors.sec_fmp_overview import (
+    get_fundamentals as get_sec_fmp_overview,
+)
+from tradingagents.dataflows.vendors.sec_overview import get_fundamentals as get_sec_overview
 from tradingagents.dataflows.vendors.yahoo.fundamentals import (
     get_balance_sheet as get_yfinance_balance_sheet,
     get_cashflow as get_yfinance_cashflow,
@@ -37,7 +42,10 @@ from tradingagents.dataflows.vendors.yahoo.market import (
     get_stock_stats_indicators_window,
     get_YFin_data_online,
 )
-from tradingagents.dataflows.vendors.yahoo.news import get_global_news_yfinance, get_news_yfinance
+from tradingagents.dataflows.vendors.yahoo.news import (
+    get_global_news_yfinance,
+    get_news_yfinance,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,15 +53,11 @@ logger = logging.getLogger(__name__)
 TOOLS_CATEGORIES = {
     "core_stock_apis": {
         "description": "OHLCV stock price data",
-        "tools": [
-            "get_stock_data"
-        ]
+        "tools": ["get_stock_data"],
     },
     "technical_indicators": {
         "description": "Technical analysis indicators",
-        "tools": [
-            "get_indicators"
-        ]
+        "tools": ["get_indicators"],
     },
     "fundamental_data": {
         "description": "Company fundamentals",
@@ -61,8 +65,8 @@ TOOLS_CATEGORIES = {
             "get_fundamentals",
             "get_balance_sheet",
             "get_cashflow",
-            "get_income_statement"
-        ]
+            "get_income_statement",
+        ],
     },
     "news_data": {
         "description": "News and insider data",
@@ -70,20 +74,20 @@ TOOLS_CATEGORIES = {
             "get_news",
             "get_global_news",
             "get_insider_transactions",
-        ]
+        ],
     },
     "macro_data": {
         "description": "Macroeconomic indicators (rates, inflation, labor, growth)",
         "tools": [
             "get_macro_indicators",
-        ]
+        ],
     },
     "prediction_markets": {
         "description": "Market-implied probabilities for forward-looking events",
         "tools": [
             "get_prediction_markets",
-        ]
-    }
+        ],
+    },
 }
 
 # Optional enrichment categories. These add macro/event context to the news
@@ -107,6 +111,8 @@ VENDOR_METHODS = {
     },
     # fundamental_data
     "get_fundamentals": {
+        "sec_fmp": get_sec_fmp_overview,
+        "sec_edgar": get_sec_overview,
         "alpha_vantage": get_alpha_vantage_fundamentals,
         "yfinance": get_yfinance_fundamentals,
     },
@@ -135,6 +141,7 @@ VENDOR_METHODS = {
         "alpha_vantage": get_alpha_vantage_global_news,
     },
     "get_insider_transactions": {
+        "fmp": get_fmp_insider_transactions,
         "alpha_vantage": get_alpha_vantage_insider_transactions,
         "yfinance": get_yfinance_insider_transactions,
     },
@@ -184,7 +191,9 @@ def vendor_unavailable(method: str, error: Exception) -> str:
 
 def no_data_available(error: NoMarketDataError) -> str:
     """What a call returns when every vendor that answered had no usable data."""
-    resolved = "" if error.canonical == error.symbol else f" (resolved to '{error.canonical}')"
+    resolved = (
+        "" if error.canonical == error.symbol else f" (resolved to '{error.canonical}')"
+    )
     # Surface the typed error's detail (e.g. "latest row is 2025-06-11 ...
     # stale") so the agent sees the specific reason — invalid symbol, no
     # coverage, or stale data — not just a generic "unavailable".
@@ -201,7 +210,7 @@ def route_to_vendor(method: str, *args, **kwargs):
     """Route method calls to appropriate vendor implementation with fallback support."""
     category = get_category_for_method(method)
     vendor_config = get_vendor(category, method)
-    primary_vendors = [v.strip() for v in vendor_config.split(',')]
+    primary_vendors = [v.strip() for v in vendor_config.split(",")]
 
     if method not in VENDOR_METHODS:
         raise ValueError(f"Method '{method}' not supported")
@@ -226,7 +235,7 @@ def route_to_vendor(method: str, *args, **kwargs):
 
     last_no_data: NoMarketDataError | None = None
     last_unavailable: VendorUnavailableError | None = None
-    failed: Exception | None = None     # a vendor that raised something untyped
+    failed: Exception | None = None  # a vendor that raised something untyped
     first_error: Exception | None = None
     for vendor in vendor_chain:
         vendor_impl = VENDOR_METHODS[method][vendor]
@@ -235,13 +244,20 @@ def route_to_vendor(method: str, *args, **kwargs):
         try:
             return impl_func(*args, **kwargs)
         except VendorUnavailableError as e:
-            logger.warning("Vendor %r unavailable for %s: %s; trying next vendor.", vendor, method, e)
+            logger.warning(
+                "Vendor %r unavailable for %s: %s; trying next vendor.",
+                vendor,
+                method,
+                e,
+            )
             # Kept so an all-unavailable chain can say the vendor was the
             # problem, rather than reporting nothing about the symbol.
             last_unavailable = e
             continue
         except VendorNotConfiguredError as e:
-            logger.warning("Vendor %r not configured for %s; trying next vendor.", vendor, method)
+            logger.warning(
+                "Vendor %r not configured for %s; trying next vendor.", vendor, method
+            )
             if first_error is None:
                 first_error = e  # Surface it if no other vendor can serve the call.
             continue
@@ -277,7 +293,8 @@ def route_to_vendor(method: str, *args, **kwargs):
             # verdict can't hide a broken primary (network/auth/etc.).
             logger.warning(
                 "Returning NO_DATA for %s, but a vendor errored earlier: %s",
-                method, first_error,
+                method,
+                first_error,
             )
         return no_data_available(last_no_data)
 
@@ -287,7 +304,9 @@ def route_to_vendor(method: str, *args, **kwargs):
     # abort the run.
     if first_error is not None:
         if category in OPTIONAL_CATEGORIES:
-            logger.warning("Optional %s unavailable for %s: %s", category, method, first_error)
+            logger.warning(
+                "Optional %s unavailable for %s: %s", category, method, first_error
+            )
             return (
                 f"DATA_UNAVAILABLE: optional {category} could not be retrieved "
                 f"({first_error}). Proceed without it; do not fabricate values."

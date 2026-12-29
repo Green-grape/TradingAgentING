@@ -129,13 +129,15 @@ class ResearchPlan(BaseModel):
 
 def render_research_plan(plan: ResearchPlan) -> str:
     """Render a ResearchPlan to markdown for storage and the trader's prompt context."""
-    return "\n".join([
-        f"**Recommendation**: {plan.recommendation.value}",
-        "",
-        f"**Rationale**: {plan.rationale}",
-        "",
-        f"**Strategic Actions**: {plan.strategic_actions}",
-    ])
+    return "\n".join(
+        [
+            f"**Recommendation**: {plan.recommendation.value}",
+            "",
+            f"**Rationale**: {plan.rationale}",
+            "",
+            f"**Strategic Actions**: {plan.strategic_actions}",
+        ]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -202,14 +204,23 @@ def render_trader_proposal(proposal: TraderProposal) -> str:
     ]
     # Named even when absent, so a reader can tell a level the trader chose not
     # to give from one the schema never asked for.
-    for label, value in (("Entry Price", proposal.entry_price),
-                         ("Stop Loss", proposal.stop_loss),
-                         ("Position Sizing", proposal.position_sizing)):
-        parts.extend(["", f"**{label}**: {value if value is not None and value != '' else 'not provided'}"])
-    parts.extend([
-        "",
-        f"FINAL TRANSACTION PROPOSAL: **{proposal.action.value.upper()}**",
-    ])
+    for label, value in (
+        ("Entry Price", proposal.entry_price),
+        ("Stop Loss", proposal.stop_loss),
+        ("Position Sizing", proposal.position_sizing),
+    ):
+        parts.extend(
+            [
+                "",
+                f"**{label}**: {value if value is not None and value != '' else 'not provided'}",
+            ]
+        )
+    parts.extend(
+        [
+            "",
+            f"FINAL TRANSACTION PROPOSAL: **{proposal.action.value.upper()}**",
+        ]
+    )
     return "\n".join(parts)
 
 
@@ -237,10 +248,17 @@ class PortfolioDecision(BaseModel):
             "support a call."
         ),
     )
+    target_weight: float | None = Field(
+        default=None,
+        ge=-1,
+        le=1,
+        allow_inf_nan=False,
+        description="Target signed exposure as a fraction of portfolio equity: -1 full short, 0 flat, 1 full long. Use the current portfolio when available.",
+    )
     executive_summary: str = Field(
         description=(
-            "A concise action plan covering entry strategy, position sizing, "
-            "key risk levels, and time horizon. Two to four sentences."
+            "A concise summary of the position decision, its key risks, and time horizon. "
+            "Follow the execution instructions in the prompt when provided. Two to four sentences."
         ),
     )
     investment_thesis: str = Field(
@@ -265,6 +283,16 @@ class PortfolioDecision(BaseModel):
         return _coerce_optional_float(v)
 
 
+# To Do: 일간 예측이면 또 바꿔야함
+class UpsideForecast(BaseModel):
+    probability_up: float = Field(
+        ge=0,
+        le=1,
+        allow_inf_nan=False,
+        description="Probability of a strictly positive adjusted open-to-open return over five next trading sessions.",
+    )
+
+
 def render_pm_decision(decision: PortfolioDecision) -> str:
     """Render a PortfolioDecision back to the markdown shape the rest of the system expects.
 
@@ -280,9 +308,17 @@ def render_pm_decision(decision: PortfolioDecision) -> str:
         "",
         f"**Investment Thesis**: {decision.investment_thesis}",
     ]
+    parts.extend(
+        [
+            "",
+            f"**Target Weight**: {decision.target_weight if decision.target_weight is not None else 'not provided'}",
+        ]
+    )
     # Named even when absent: a missing line reads as a field nobody asked for,
     # so a reader cannot tell "no target" from "target not reported".
-    target = decision.price_target if decision.price_target is not None else "not provided"
+    target = (
+        decision.price_target if decision.price_target is not None else "not provided"
+    )
     parts.extend(["", f"**Price Target**: {target}"])
     parts.extend(["", f"**Time Horizon**: {decision.time_horizon or 'not provided'}"])
     return "\n".join(parts)
@@ -370,10 +406,12 @@ def render_sentiment_report(report: SentimentReport) -> str:
     narrative so the saved report is both human-readable and machine-parseable
     without regex.
     """
-    return "\n".join([
-        f"**Overall Sentiment:** **{report.overall_band.value}** "
-        f"(Score: {report.overall_score:.1f}/10)",
-        f"**Confidence:** {report.confidence.capitalize()}",
-        "",
-        report.narrative,
-    ])
+    return "\n".join(
+        [
+            f"**Overall Sentiment:** **{report.overall_band.value}** "
+            f"(Score: {report.overall_score:.1f}/10)",
+            f"**Confidence:** {report.confidence.capitalize()}",
+            "",
+            report.narrative,
+        ]
+    )

@@ -107,6 +107,7 @@ def test_fundamentals_ask_a_new_ticker_after_a_rate_limit(yahoo):
             raise YFRateLimitError()
 
     yahoo.setattr(yf, "Ticker", Ticker)
+    set_config({"tool_vendors": {"get_fundamentals": "yfinance"}})
 
     out = router.route_to_vendor("get_fundamentals", "AAPL", None)
 

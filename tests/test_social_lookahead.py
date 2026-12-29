@@ -1,9 +1,7 @@
 """Historical social sentiment must not leak current data into a backtest (#1220).
 
-StockTwits and Reddit fetchers pull only recent items, so for a historical run
-they must be trimmed to the analysis window (and yield a clear placeholder when
-nothing qualifies) rather than showing today's chatter as if it were from the
-as-of date. All three sources share dataflows.date_window.in_window.
+StockTwits (from saved pages or the live stream) and Reddit must keep
+publications inside the analysis window.
 """
 from __future__ import annotations
 
@@ -66,22 +64,32 @@ def _msg(created_iso, sentiment=None):
 
 
 @pytest.mark.unit
-def test_stocktwits_historical_window_excludes_recent(monkeypatch):
-    # All messages are "today"; a run as-of a past week must show none of them.
+def test_stocktwits_historical_window_excludes_recent(monkeypatch, tmp_path):
+    from tradingagents.dataflows.config import run_config
+
     recent = [_msg("2026-08-30T12:00:00Z", "Bullish"), _msg("2026-08-29T09:00:00Z")]
-    monkeypatch.setattr(stocktwits, "urlopen", lambda *a, **k: _JsonResp({"messages": recent}))
-    out = stocktwits.fetch_stocktwits_messages("AAPL", start_date="2026-05-01", end_date="2026-05-08")
+    archive = tmp_path / "AAPL"
+    archive.mkdir()
+    (archive / "page_00001.json").write_text(json.dumps({
+        "ticker": "AAPL", "page": 1, "request_cursor": None,
+        "collected_at": "2026-08-30T13:00:00Z",
+        "response": {"messages": recent, "cursor": {"more": False, "max": 7}},
+    }), encoding="utf-8")
+    monkeypatch.setattr(stocktwits, "_utc_now", lambda: datetime(2026, 8, 30, 14, tzinfo=UTC))
+    with run_config({"stocktwits_archive_dir": str(tmp_path)}):
+        out = stocktwits.fetch_stocktwits_messages("AAPL", start_date="2026-05-01", end_date="2026-05-08")
     assert "2026-05-01..2026-05-08" in out
     assert "Bullish: 1" not in out  # the recent bullish message did not leak
     # Coverage starts after the window: unavailable, never a claim of silence.
-    assert "unavailable" in out and "not an absence" in out
+    assert "unavailable" in out and "outside archive coverage" in out
 
 
 @pytest.mark.unit
 def test_stocktwits_live_window_keeps_in_range(monkeypatch):
-    msgs = [_msg("2026-05-05T12:00:00Z", "Bullish"), _msg("2026-05-07T09:00:00Z", "Bearish")]
+    monkeypatch.setattr(stocktwits, "_utc_now", lambda: datetime(2026, 5, 8, 15, tzinfo=UTC))
+    msgs = [_msg("2026-05-08T12:00:00Z", "Bullish"), _msg("2026-05-08T09:00:00Z", "Bearish")]
     monkeypatch.setattr(stocktwits, "urlopen", lambda *a, **k: _JsonResp({"messages": msgs}))
-    out = stocktwits.fetch_stocktwits_messages("AAPL", start_date="2026-05-01", end_date="2026-05-08")
+    out = stocktwits.fetch_stocktwits_messages("AAPL", start_date="2026-05-08", end_date="2026-05-08")
     assert "Total: 2" in out
 
 
@@ -131,9 +139,10 @@ def test_reddit_live_window_keeps_in_range(monkeypatch):
 def test_stocktwits_covered_but_empty_window_is_a_real_absence(monkeypatch):
     # The stream reaches back before the window (an older message exists) yet
     # nothing falls inside it: that is genuine silence.
-    msgs = [_msg("2026-08-30T12:00:00Z"), _msg("2026-04-20T12:00:00Z")]
+    monkeypatch.setattr(stocktwits, "_utc_now", lambda: datetime(2026, 5, 8, 15, tzinfo=UTC))
+    msgs = [_msg("2026-05-09T12:00:00Z"), _msg("2026-04-20T12:00:00Z")]
     monkeypatch.setattr(stocktwits, "urlopen", lambda *a, **k: _JsonResp({"messages": msgs}))
-    out = stocktwits.fetch_stocktwits_messages("AAPL", start_date="2026-05-01", end_date="2026-05-08")
+    out = stocktwits.fetch_stocktwits_messages("AAPL", start_date="2026-05-08", end_date="2026-05-08")
     assert "no StockTwits messages" in out
     assert "unavailable" not in out
 
@@ -173,10 +182,13 @@ def test_reddit_live_empty_feed_is_a_real_absence(monkeypatch):
 
 
 @pytest.mark.unit
-def test_stocktwits_empty_stream_for_a_past_window_is_unavailable(monkeypatch):
-    monkeypatch.setattr(stocktwits, "urlopen", lambda *a, **k: _JsonResp({"messages": []}))
-    out = stocktwits.fetch_stocktwits_messages("AAPL", start_date="2026-05-01", end_date="2026-05-08")
-    assert "unavailable" in out and "not an absence" in out
+def test_stocktwits_missing_archive_for_a_past_window_is_unavailable(monkeypatch, tmp_path):
+    from tradingagents.dataflows.config import run_config
+
+    monkeypatch.setattr(stocktwits, "_utc_now", lambda: datetime(2026, 5, 9, tzinfo=UTC))
+    with run_config({"stocktwits_archive_dir": str(tmp_path)}):
+        out = stocktwits.fetch_stocktwits_messages("AAPL", start_date="2026-05-01", end_date="2026-05-08")
+    assert "unavailable" in out and "archive missing for $AAPL" in out
 
 
 @pytest.mark.unit

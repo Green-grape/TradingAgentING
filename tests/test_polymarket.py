@@ -5,6 +5,7 @@ All API access is mocked, so these run without a network connection.
 """
 import copy
 import unittest
+from datetime import UTC, datetime
 from unittest import mock
 
 import pytest
@@ -114,6 +115,76 @@ class PolymarketResilienceTests(unittest.TestCase):
             out = polymarket.get_prediction_markets("Fed rate cut")
         self.assertIn("unavailable", out.lower())
         self.assertIn("Fed rate cut", out)
+
+
+@pytest.mark.unit
+def test_historical_ranking_uses_only_taker_size_through_january_31():
+    cutoff = int(datetime(2026, 1, 31, 23, 59, 59, tzinfo=UTC).timestamp())
+
+    def historical_market(name, gamma_volume, **overrides):
+        return {
+            **_market(name, 1.0, volume=gamma_volume, end_date="2026-03-01", closed=True),
+            "createdAt": "2026-01-12T00:00:00Z",
+            "closedTime": "2026-03-01T00:00:00Z",
+            "conditionId": name,
+            "clobTokenIds": [name + "-yes", name + "-no"],
+            **overrides,
+        }
+
+    smaller = historical_market("Gamma leader", 10_000)
+    larger = historical_market("Historical leader", 100, closed=False, closedTime=None)
+    incomplete = historical_market("Incomplete", 100_000)
+    excluded = [
+        historical_market("Future market", 10_000, createdAt="2026-02-01T00:00:00Z"),
+        historical_market("Already closed", 10_000, closedTime="2026-01-31T17:00:00Z"),
+    ]
+    trade_pages = []
+
+    def api(path, params, **kwargs):
+        if path == "public-search":
+            assert params["keep_closed_markets"] == 1
+            if params["page"] == 1:
+                return {"events": [{"markets": [smaller, incomplete, *excluded]}],
+                        "pagination": {"hasMore": True}}
+            return {"events": [{"markets": [smaller, larger]}], "pagination": {"hasMore": False}}
+        if path == "trades":
+            assert params["taker_only"] == "true"
+            condition = params["condition"]
+            cursor = params.get("cursor")
+            trade_pages.append((condition, cursor))
+            if condition == "Incomplete":
+                return {"data": [{"timestamp": cutoff, "size": 500}],
+                        "pagination": {"has_more": True, "next_cursor": "repeated"}}
+            if condition == "Gamma leader":
+                return {"data": [{"timestamp": cutoff, "size": 20, "price": 0.9},
+                                 {"timestamp": cutoff + 1, "size": 9000}],
+                        "pagination": {"has_more": False}}
+            assert condition == "Historical leader"
+            return {
+                "data": [{"timestamp": cutoff, "size": 15, "price": 0.2}],
+                "pagination": {"next_cursor": None if cursor else "last-page"},
+            }
+        assert path == "prices-history"
+        assert params["as_of"] == cutoff
+        return {"data": [
+            {"timestamp": cutoff + 1, "price": 0.99, "resolution_seconds": 10_800},
+            {"timestamp": cutoff, "price": 1.0, "resolution_seconds": 0},
+            {"timestamp": cutoff - 1, "price": 0.34, "resolution_seconds": 10_800},
+        ]}
+
+    with mock.patch.object(polymarket, "_request", side_effect=api), \
+         mock.patch.object(polymarket, "datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime(2026, 6, 1, tzinfo=UTC)
+        output = polymarket.get_prediction_markets("Fed rate", as_of_date="20260131")
+
+    assert output.index("Historical leader") < output.index("Gamma leader")
+    assert "(30.000000 shares)" in output
+    assert "(20.000000 shares)" in output
+    assert output.count("Yes 34%") == 2
+    assert "1 candidate markets" in output
+    assert "**Incomplete**" not in output
+    assert trade_pages.count(("Gamma leader", None)) == 1
+    assert ("Historical leader", "last-page") in trade_pages
 
 
 @pytest.mark.unit
