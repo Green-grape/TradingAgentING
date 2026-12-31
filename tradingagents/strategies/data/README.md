@@ -42,3 +42,23 @@
 [DoltHub 주식](https://www.dolthub.com/repositories/post-no-preference/stocks)과
 [실적](https://www.dolthub.com/repositories/post-no-preference/earnings), Benjamin Po의 일별 시장 자료, 네이버 거래대금과 [ECB 환율](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/)을 사용한 연구 자료다.
 기업 식별자 매핑, 시점별 결합, 점수화, 정규화와 압축을 적용했다. 원본 시장 자료에 동봉된 [CC BY-SA 4.0](LICENSE.txt)을 유지한다. 별도 가격 자료와 개별 출처의 이용 조건은 각각 확인해야 한다.
+
+## GGROUP Top1 제한 실험
+
+[원본 워크북](https://docs.google.com/spreadsheets/d/1RHiKmMupfNGHIIj6dqfLIJozZny4V01J/edit)의 `GGROUP Top1` 시트에서 `Ticker` 25개를 읽었다. 2025년 12월 31일 기준 GICS 산업군별 시가총액 1위 목록으로 두 신호일에 동일하게 적용했다. 원본의 시가총액 수치와 제공사 전용 식별자는 배포하지 않는다.
+
+| 추가 파일 | 범위 |
+| --- | --- |
+| ggroup.csv | 티커와 SEC CIK, 동결된 V20 기업 단면의 포함 여부. 월별 적격은 signals.csv.gz와 교집합으로 계산 |
+| ggroup-adjusted.csv.gz | 기존 가격 파일의 GOOGL을 제외한 24종목 1,008행. 같은 시점·함수·정규화를 적용하고 BRK.A는 조회할 때만 BRK-A로 변환 |
+| ggroup-relations.csv | 당시 유효한 공통 관계가 없던 10개사에 연결되는 공개 근거 10건. 공급사, 구매사, 공개일, 내용과 원문 주소 포함 |
+
+공통 관계는 공급사와 고객사의 CIK를 양방향으로 검사한다. 유효기간이 있는 관계로 포착한 15개사에 보완 자료 10개사를 합쳐 25개사가 모두 한 번 이상 등장한다. 일부 상대방은 목록 밖 기업이다. 보완 자료는 계약·거래의 과거 관측이나 제휴 발표다. 신호일보다 앞서 공개된 자료만 별도의 제한 실험에 넣는다. 발표 후에도 관계가 유효한지와 매출 기여도는 확정하지 않는다. 기존 점수나 매출 집중도 제한의 입력을 변경하지 않는다.
+
+기준 단면에 팩터가 있는 13개사 중 11월에는 8개사, 12월에는 9개사가 적격이다. ADP, BRK.A, CBRE, GE, JPM, LLY, NEE, NKE, PGR, UNH, WELL, XOM은 두 신호일 모두 V20 단면에 없다. 자료 부재를 매도 신호로 취급하지 않는다. 전체 시장에서 계산한 수요 점수와 적격 판정은 보존하고 25개사 안에서 선발·배분한다. 선발 수가 20개 미만이면 종목과 업종 한도까지 배분하고 잔여 현금을 남긴다. 25개사 동일비중 비교군은 각 진입 시가에 종목별 4%로 재설정한다.
+
+## 저장된 예측
+
+`v20-research.csv`는 두 신호일의 실제 V20 예측 40개다. 입력·출력 토큰과 비용(USD)은 OpenRouter의 응답 메타데이터를 합산했다. elapsed는 종목별 경과 초, limited_responses는 출력 길이 한도에 도달한 중간 응답 수다. DeepSeek `deepseek/deepseek-v4.1-flash-1017`을 두 모델에 사용했고 한국어, 토론 1회, 선택적 추론 비활성 요청, 출력 한도 2,300토큰으로 실행했다. 원시 모델 응답은 포함하지 않는다. 프롬프트와 모델명이 같아도 재호출 시 결과는 달라질 수 있다.
+
+40건 중 13건에서 중간 토론 응답 16개가 길이 제한에 도달했다. 모든 최종 확률과 비중은 검증을 통과했다. 주식 비중은 11월 3.57%, 12월 1.16%였고 누적 수익률은 −0.23%였다. 같은 금액을 기존 V20 상대 비중으로 배분한 경우 −0.20%였다. 전액 투자한 규칙과 비교할 때 현금 효과에 유의해야 한다.
