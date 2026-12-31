@@ -172,3 +172,61 @@ def test_strategy_cli_offline(monkeypatch):
     assert cli.invoke(app, args + ["--ticker", "XOM"]).exit_code != 0
     assert cli.invoke(app, args + ["--baseline", "--forecast-horizon", "5"]).exit_code != 0
     assert cli.invoke(app, args + ["--baseline", "--backtest", "new.csv"]).exit_code != 0
+
+
+def test_ggroup_membership_and_point_in_time_links():
+    from tradingagents.strategies import ggroup
+
+    members = v20._read("ggroup.csv")
+    history = v20._read("relations.csv.gz")
+    updates = v20._read("ggroup-relations.csv")
+    assert len(members) == 25 and members.v20_covered.sum() == 13
+    assert len(updates) == 10 and updates.source.str.startswith("https://").all()
+    assert "Deutsche Bank" not in ggroup.extra_evidence("CBRE", "2025-06-23")
+    assert "Deutsche Bank" in ggroup.extra_evidence("CBRE", "2026-10-30")
+    assert "Cambridge Mobile Telematics" in ggroup.extra_evidence("PGR", "2026-11-30")
+    for day in ggroup.COUNTS:
+        active = history[history.start.lt(day) & history.end.ge(day)]
+        present = set(active.issuer) | set(active.customer_cik.dropna())
+        missing = members[~members.issuer.isin(present)]
+        assert len(missing) == 10
+        assert all(ggroup.extra_evidence(t, day) for t in missing.ticker)
+    pg = ggroup.screen("2026-10-30").set_index("ticker", drop=False).loc["PG"]
+    assert "PG → WMT" in brief("v20-ggroup", pg).evidence
+    assert "PG → WMT" not in brief("v20", pg).evidence
+
+
+def test_ggroup_portfolio_and_equal_weight_benchmark():
+    from tradingagents.strategies import ggroup
+    from tradingagents.strategies.replay import evaluate, metrics
+
+    first, second = ggroup.books()
+    assert set(first.ticker) == {"AAPL", "AMZN", "KO", "MSFT", "PG", "TMUS", "UBER", "WMT"}
+    assert set(second.ticker) == set(first.ticker) | {"GOOGL"}
+    assert first.weight.sum() == pytest.approx(0.62)
+    assert second.weight.sum() == pytest.approx(0.67)
+    for book in (first, second):
+        assert book.weight.max() <= 0.0800001
+        assert book.groupby("end").weight.sum().max() <= 0.300001
+    _, nav = evaluate("v20-ggroup")
+    results = metrics(nav)
+    assert results.loc["portfolio", "cumulative"] == pytest.approx(0.006573, abs=1e-6)
+    assert results.loc["GGROUP25", "cumulative"] == pytest.approx(-0.013268, abs=1e-6)
+    common = v20._read("adjusted.csv.gz")
+    delta = v20._read("ggroup-adjusted.csv.gz")
+    assert len(delta) == 24 * 42 and set(common.ticker).isdisjoint(delta.ticker)
+    with pytest.raises(ValueError):
+        ggroup.screen("2026-12-30")
+
+
+def test_saved_v20_research():
+    from tradingagents.strategies.replay import evaluate, metrics
+    from tradingagents.strategies.runner import read_forecasts
+
+    decisions = read_forecasts(v20.DATA / "v20-research.csv", "v20", "research")
+    detail, nav = evaluate("v20", decisions)
+    assert len(detail) == 40 and detail.ticker.nunique() == 34
+    assert detail.groupby("date").exposure.sum().to_list() == pytest.approx(
+        [0.03572085, 0.01164561], abs=1e-7
+    )
+    assert metrics(nav).loc["portfolio", "cumulative"] == pytest.approx(-0.002331, abs=1e-6)
