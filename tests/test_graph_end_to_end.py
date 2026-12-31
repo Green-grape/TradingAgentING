@@ -431,3 +431,34 @@ def test_the_memory_step_reads_lessons_as_of_the_trade_date_and_settles_once(tmp
 
     assert asked == ["2026-01-20", "2026-01-20"]
     assert (tmp_path / "log.md").read_text() == log_after_first
+
+
+@pytest.mark.unit
+def test_v20_routing_and_independent_pm_decision(tmp_path, monkeypatch, offline):
+    from tradingagents.v20.prompts import ROLES, signal_for
+    from tradingagents.v20.strategy import screen
+
+    prompts = []
+    generate = ScriptedModel._generate
+
+    def record_prompt(self, messages, *args, **kwargs):
+        prompts.extend(str(m.content) for m in messages)
+        return generate(self, messages, *args, **kwargs)
+
+    monkeypatch.setattr(ScriptedModel, "_generate", record_prompt)
+    snapshot = signal_for(screen().iloc[0])
+    graph = _graph(tmp_path, monkeypatch, ScriptedModel(), v20_signal=snapshot,
+                   llm_provider="openrouter", quick_think_llm="test/model", deep_think_llm="test/model")
+    with pytest.raises(ValueError, match="exact stock"):
+        graph.create_run_state("NVDA", snapshot["date"])
+    state, rating = graph.propagate(snapshot["ticker"], snapshot["date"])
+    assert rating == "Overweight"
+    assert "V20 reference weight 5.5913%" in state["final_trade_decision"]
+    assert "Agent target weight unavailable" in state["final_trade_decision"]
+    report = graph.save_reports(state, snapshot["ticker"])
+    content = report.read_text(encoding="utf-8")
+    assert "V20 reference weight 5.5913%" in content
+    assert "openrouter" in content
+    assert report.with_suffix(".html").is_file()
+    for instruction in ROLES.values():
+        assert any(instruction in p and "MU | 2026-12-30" in p for p in prompts)
