@@ -13,7 +13,17 @@ from .research import EvidenceForecast, ReviewedTarget
 
 
 class StrategyGraph(TradingAgentsGraph):
-    def __init__(self, evidence, config, *, mode, horizon, callbacks=None):
+    def __init__(
+        self,
+        evidence,
+        config,
+        *,
+        mode,
+        horizon,
+        callbacks=None,
+        analyst_factory=bundled_analyst,
+        forecast_type=EvidenceForecast,
+    ):
         self.evidence = evidence
         folder = (
             Path(config["results_dir"])
@@ -36,8 +46,8 @@ class StrategyGraph(TradingAgentsGraph):
             selected_analysts=("market", "fundamentals"),
             config=settings,
             callbacks=callbacks,
-            analyst_factory=bundled_analyst,
-            research_forecast=EvidenceForecast,
+            analyst_factory=analyst_factory,
+            research_forecast=forecast_type,
         )
 
         if settings.get("openrouter_no_reasoning"):
