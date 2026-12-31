@@ -231,6 +231,7 @@ holding periods.
             "investment_plan": investment_plan,
         }
         if final:
+            result["research_record"] = forecast.model_dump()
             probability = forecast.probability_up
             weight = probability_to_weight(probability)
             rating = rating_from_probability(probability)
