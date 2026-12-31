@@ -25,11 +25,11 @@ from tradingagents.agents.structured import (
 from tradingagents.forecast import probability_to_weight, rating_from_probability
 
 
-def create_research_manager(llm, *, final: bool = False):
+def create_research_manager(llm, *, final: bool = False, forecast_type=ResearchForecast):
 
     structured_llm = bind_structured(
         llm,
-        ResearchForecast,
+        forecast_type,
         "Research Manager",
     )
 
@@ -204,7 +204,7 @@ holding periods.
 
         parsed = invoke_structured(structured_llm, prompt, "Research Manager")
         try:
-            forecast = ResearchForecast.model_validate(parsed)
+            forecast = forecast_type.model_validate(parsed)
         except ValidationError as exc:
             if final:
                 raise ValueError(
@@ -234,6 +234,8 @@ holding periods.
             probability = forecast.probability_up
             weight = probability_to_weight(probability)
             rating = rating_from_probability(probability)
+            if hasattr(forecast, "review_code"):
+                result["review_code"] = forecast.review_code
             result.update(
                 final_trade_decision=(
                     f"**Rating**: {rating}\n\n{investment_plan}\n\n**Target Weight**: {weight}"
