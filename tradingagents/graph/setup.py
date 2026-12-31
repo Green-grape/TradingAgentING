@@ -132,7 +132,7 @@ class GraphSetup:
         self,
         selected_analysts=("market", "social", "news", "fundamentals"),
         memory_node=None,
-        *, analyst_factory=None,
+        *, analyst_factory=None, research_forecast=None,
     ):
         """Set up and compile the agent workflow graph.
 
@@ -144,6 +144,7 @@ class GraphSetup:
                 - "fundamentals": Fundamentals analyst
             analyst_factory: Optional factory for tool-free reports from bundled
                 evidence. Receives the analyst spec and the quick-thinking model.
+            research_forecast: Optional schema for a final research forecast.
             memory_node: Node that settles past decisions and returns the run's
                 ``past_context``. It runs alongside the analysts.
         """
@@ -208,15 +209,15 @@ class GraphSetup:
                 self.conditional_logic.should_continue_debate,
                 DEBATE_PATH_MAP,
             )
-        finish = {
-            GraphMode.FULL: self._add_full_path,
-            GraphMode.RESEARCH: self._add_research_path,
-        }
-        finish[self.mode](workflow)
+        if self.mode == GraphMode.RESEARCH:
+            self._add_research_path(workflow, research_forecast)
+        else:
+            self._add_full_path(workflow)
         return workflow
 
-    def _add_research_path(self, workflow):
-        workflow.add_node("Research Manager", create_research_manager(self.deep_thinking_llm, final=True))
+    def _add_research_path(self, workflow, schema=None):
+        options = {"forecast_type": schema} if schema is not None else {}
+        workflow.add_node("Research Manager", create_research_manager(self.deep_thinking_llm, final=True, **options))
         workflow.add_edge("Research Manager", END)
 
     def _add_full_path(self, workflow):

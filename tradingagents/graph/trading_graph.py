@@ -58,7 +58,7 @@ class TradingAgentsGraph:
         debug=False,
         config: dict[str, Any] = None,
         callbacks: list | None = None,
-        *, analyst_factory=None,
+        *, analyst_factory=None, research_forecast=None,
     ):
         """Initialize the trading agents graph and components.
 
@@ -122,6 +122,7 @@ class TradingAgentsGraph:
         self.workflow = self.graph_setup.setup_graph(
             self.selected_analysts, memory_node=self._memory_step if use_memory else None,
             analyst_factory=analyst_factory,
+            research_forecast=research_forecast,
         )
         self.graph = self.workflow.compile()
         self._checkpointer_ctx = None
@@ -506,6 +507,7 @@ class TradingAgentsGraph:
             "final_rating": run_rating(final_state),
             "final_target_weight": final_state.get("final_target_weight"),
             "final_probability_up": final_state.get("final_probability_up"),
+            **({"review_code": final_state["review_code"]} if final_state.get("review_code") else {}),
             "sec_earnings": final_state.get("sec_earnings", ""),
             "run_settings": self.run_settings(),
         }
