@@ -43,10 +43,9 @@ def test_window_excludes_future_and_undated_in_backtest():
 
 
 @pytest.mark.unit
-def test_window_keeps_undated_in_live_window():
-    # Live window (reaches today): undated articles can't be "future", so keep them.
+def test_window_excludes_undated_in_live_window():
     now = datetime.now(UTC)
-    assert in_window(None, now, now) is True
+    assert in_window(None, now, now) is False
 
 
 @pytest.mark.unit
@@ -55,8 +54,8 @@ def test_upper_bound_is_exclusive():
     # the old inclusive bound; the whole of end_date itself must still be kept.
     start = datetime(2025, 5, 1)
     end = datetime(2025, 5, 9)
-    midnight_after = datetime(2025, 5, 10, 0, 0, 0, tzinfo=UTC)
-    last_moment = datetime(2025, 5, 9, 23, 59, 59, tzinfo=UTC)
+    midnight_after = datetime(2025, 5, 10, 4, 0, 0, tzinfo=UTC)
+    last_moment = datetime(2025, 5, 10, 3, 59, 59, tzinfo=UTC)
     assert in_window(midnight_after, start, end) is False
     assert in_window(last_moment, start, end) is True
 
@@ -196,7 +195,7 @@ def test_ticker_news_null_feed_is_handled(monkeypatch):
 
 def _tagged(title, day, *tickers):
     return {"title": title, "publisher": "P", "link": "l",
-            "providerPublishTime": _epoch(day), "relatedTickers": list(tickers)}
+            "providerPublishTime": _epoch(day) + 12 * 3600, "relatedTickers": list(tickers)}
 
 
 @pytest.mark.unit

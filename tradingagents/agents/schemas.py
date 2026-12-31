@@ -21,7 +21,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # LLMs sometimes write a placeholder string ("None", "N/A", ...) into an optional
 # numeric field instead of omitting it. Coerce those to None so the structured
@@ -283,13 +283,30 @@ class PortfolioDecision(BaseModel):
         return _coerce_optional_float(v)
 
 
-# To Do: 일간 예측이면 또 바꿔야함
 class UpsideForecast(BaseModel):
+    model_config = ConfigDict(revalidate_instances="always")
+
     probability_up: float = Field(
+        strict=True,
         ge=0,
         le=1,
         allow_inf_nan=False,
-        description="Probability of a strictly positive adjusted open-to-open return over five next trading sessions.",
+        description="Probability of a strictly positive adjusted open-to-open return over the specified forecast horizon.",
+    )
+
+
+class ResearchForecast(UpsideForecast):
+    """Horizon-specific forecast and evidence from the Research Manager."""
+
+    rationale: str = Field(min_length=1, description="Material evidence and its relevance to the horizon.")
+    uncertainty: str = Field(min_length=1, description="Conflicting evidence and limitations of the forecast.")
+
+
+def render_research_forecast(forecast: ResearchForecast) -> str:
+    return (
+        f"**Probability Up**: {forecast.probability_up}\n\n"
+        f"**Rationale**: {forecast.rationale}\n\n"
+        f"**Uncertainty**: {forecast.uncertainty}"
     )
 
 
@@ -380,7 +397,7 @@ class SentimentReport(BaseModel):
             "Confidence in the assessment based on data quality and sample size. "
             "Use 'low' when one or more sources returned a placeholder or fewer "
             "than 5 data points; 'medium' when data is present but sparse; "
-            "'high' when all three sources returned substantive data."
+            "'high' when evidence is substantive, consistent and has good coverage."
         ),
     )
     narrative: str = Field(
@@ -394,7 +411,7 @@ class SentimentReport(BaseModel):
             "(5) a markdown table summarising key sentiment signals, their "
             "direction, source, and supporting evidence. "
             "Keep it informative and substantive: develop each section thoroughly "
-            "with concrete evidence so every point adds new signal for the trader."
+            "with concrete evidence relevant to the return forecast. Do not include ratings, orders, prices for trade execution or position weights."
         ),
     )
 

@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from tradingagents.agents.rating import run_rating
+from tradingagents.forecast import GraphMode
 
 
 def analyst_names(keys) -> list[str]:
@@ -22,6 +23,18 @@ def _header(ticker: str, final_state: dict, settings: dict | None) -> str:
     lines = [f"# Trading Analysis Report: {ticker}", ""]
     if final_state.get("trade_date"):
         lines.append(f"- Analysis date: {final_state['trade_date']}")
+    for key, label in (
+        ("information_cutoff_date", "Information cutoff (inclusive, America/New_York)"),
+        ("market_data_end_date", "Latest eligible completed price session"),
+        ("entry_date", "Entry date (adjusted open)"),
+        ("exit_date", "Exit date (adjusted open)"),
+    ):
+        if final_state.get(key):
+            lines.append(f"- {label}: {final_state[key]}")
+    if final_state.get("forecast_horizon"):
+        lines.append(f"- Forecast horizon: {final_state['forecast_horizon']} trading days")
+    if final_state.get("mode"):
+        lines.append(f"- Graph mode: {final_state['mode']}")
     if final_state.get("final_trade_decision"):
         lines.append(f"- Rating: {run_rating(final_state)}")
     lines.append(f"- Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
@@ -75,6 +88,9 @@ _SECTIONS = (
 
 def _report_parts(final_state: dict) -> list[tuple[str, str, list[tuple[str, str, str]]]]:
     """The sections with something to say: (heading, folder, [(agent, file, text)])."""
+    if final_state.get("mode") == GraphMode.RESEARCH:
+        final_state = {**final_state, "investment_plan": final_state.get("final_trade_decision"),
+                       "final_trade_decision": None}
     parts = []
     for heading, folder, agents in _SECTIONS:
         written = []

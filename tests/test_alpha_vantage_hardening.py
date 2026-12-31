@@ -182,7 +182,7 @@ def test_global_news_omitted_optionals_use_the_configured_defaults(monkeypatch):
     monkeypatch.setattr(alpha_vantage_news, "get_config",
                         lambda: {"global_news_lookback_days": 3, "global_news_article_limit": 9})
     seen = {}
-    monkeypatch.setattr(alpha_vantage_news, "_make_api_request", lambda fn, params: seen.update(params) or "{}")
+    monkeypatch.setattr(alpha_vantage_news, "_make_api_request", lambda fn, params: seen.update(params) or {"feed": []})
 
     alpha_vantage_news.get_global_news("2026-08-14", None, None)
 
@@ -198,12 +198,12 @@ def test_the_news_window_includes_the_analysis_day(monkeypatch):
 
     seen = {}
     monkeypatch.setattr(alpha_vantage_news, "_make_api_request",
-                        lambda fn, params: seen.update(params) or "{}")
+                        lambda fn, params: seen.update(params) or {"feed": []})
 
     alpha_vantage_news.get_news("AAPL", "2026-03-10", "2026-03-14")
 
-    assert seen["time_from"] == "20260310T0000"
-    assert seen["time_to"] == "20260314T2359"
+    assert seen["time_from"] == "20260310T0400"
+    assert seen["time_to"] == "20260315T0400"
 
 
 @pytest.mark.unit
@@ -227,7 +227,7 @@ def test_ticker_news_asks_for_only_as_many_articles_as_configured(monkeypatch):
     monkeypatch.setattr(alpha_vantage_news, "get_config", lambda: {"news_article_limit": 8})
     seen = {}
     monkeypatch.setattr(alpha_vantage_news, "_make_api_request",
-                        lambda fn, params: seen.update(params) or "{}")
+                        lambda fn, params: seen.update(params) or {"feed": []})
 
     alpha_vantage_news.get_news("AAPL", "2026-03-10", "2026-03-14")
 

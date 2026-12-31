@@ -5,6 +5,7 @@ from __future__ import annotations
 from langchain_core.messages import AIMessage
 
 from tradingagents.agents.context import (
+    get_forecast_context_from_state,
     get_instrument_context_from_state,
     get_language_instruction,
     get_portfolio_context_from_state,
@@ -58,24 +59,24 @@ def create_trader(llm):
                     "or a range; convert a percentage distance to the price level it "
                     "implies, or omit the field if you cannot state a number. "
                     + NO_EXTERNAL_TOOLS
-                    + get_language_instruction()
+                    + get_language_instruction(decision_labels="the transaction proposal")
                 ),
             },
             {
                 "role": "user",
                 "content": (
-                    f"Here is the research team's investment plan for {company_name}. "
+                    f"Here is the research team's forecast for {company_name}. "
                     f"{instrument_context}\n\n"
+                    f"{get_forecast_context_from_state(state)}\n\n"
                     f"{report_section}"
                     f"{portfolio_context}\n\n"
-                    f"Proposed Investment Plan:\n{investment_plan}\n\n"
+                    f"Research Forecast:\n{investment_plan}\n\n"
                     "Make an informed, strategic trading decision.\n\n"
                     "## Output\n\n"
                     "Write these sections, in this order, starting with the action "
                     "on its own line:\n\n"
-                    "- **Action**: exactly one of Buy / Hold / Sell. A research "
-                    "recommendation of Overweight is a Buy and Underweight is a Sell, "
-                    "sized by how strong the case is; conflict alone is not a Hold.\n"
+                    "- **Action**: exactly one of Buy / Hold / Sell. Weigh the forecast "
+                    "and its uncertainty alongside the price structure and current exposure.\n"
                     "- **Reasoning**: why, against the plan and the price structure\n"
                     "- **Entry Price**, **Stop Loss**, **Position Sizing**: when you can state them"
                 ),

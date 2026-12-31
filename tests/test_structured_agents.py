@@ -20,6 +20,7 @@ from tradingagents.agents.schemas import (
     PortfolioDecision,
     PortfolioRating,
     ResearchPlan,
+    ResearchForecast,
     SentimentBand,
     SentimentReport,
     TraderAction,
@@ -239,7 +240,7 @@ class TestTraderAgent:
         trader(_make_trader_state())
         # The investment plan is in the user message of the captured prompt.
         prompt = captured["prompt"]
-        assert any("Proposed Investment Plan" in m["content"] for m in prompt)
+        assert any("Research Forecast" in m["content"] for m in prompt)
 
     def test_prompt_includes_market_report_for_price_levels(self):
         # #1167: the Trader must see the technical market report so entry/stop
@@ -264,7 +265,7 @@ class TestTraderAgent:
         text = " ".join(m["content"] for m in captured["prompt"])
         assert "Technical Market Report:" not in text
         assert "Ground concrete price levels" not in text
-        assert "Proposed Investment Plan" in text  # still present
+        assert "Research Forecast" in text
 
     def test_falls_back_to_freetext_when_structured_unavailable(self):
         plain_response = (
@@ -287,6 +288,12 @@ class TestTraderAgent:
 def _make_rm_state():
     return {
         "company_of_interest": "NVDA",
+        "trade_date": "2026-01-05",
+        "information_cutoff_date": "2026-01-05",
+        "entry_date": "2026-01-06",
+        "exit_date": "2026-01-09",
+        "forecast_horizon": 3,
+        "portfolio_context": "sensitive current holdings",
         "investment_debate_state": {
             "history": "Bull and bear arguments here.",
             "bull_history": "Bull says...",
@@ -297,16 +304,16 @@ def _make_rm_state():
     }
 
 
-def _structured_rm_llm(captured: dict, plan: ResearchPlan | None = None):
-    if plan is None:
-        plan = ResearchPlan(
-            recommendation=PortfolioRating.HOLD,
+def _structured_rm_llm(captured: dict, forecast=None):
+    if forecast is None:
+        forecast = ResearchForecast(
+            probability_up=0.5,
             rationale="Balanced view across both sides.",
-            strategic_actions="Hold current position; reassess after earnings.",
+            uncertainty="Limited evidence.",
         )
     structured = MagicMock()
     structured.invoke.side_effect = lambda prompt: (
-        captured.__setitem__("prompt", prompt) or plan
+        captured.__setitem__("prompt", prompt) or forecast
     )
     llm = MagicMock()
     llm.with_structured_output.return_value = structured
@@ -317,28 +324,39 @@ def _structured_rm_llm(captured: dict, plan: ResearchPlan | None = None):
 class TestResearchManagerAgent:
     def test_structured_path_produces_rendered_markdown(self):
         captured = {}
-        plan = ResearchPlan(
-            recommendation=PortfolioRating.OVERWEIGHT,
+        forecast = ResearchForecast(
+            probability_up=0.65,
             rationale="Bull case is stronger; AI tailwind intact.",
-            strategic_actions="Build position gradually over two weeks.",
+            uncertainty="Limited evidence.",
         )
-        llm = _structured_rm_llm(captured, plan)
+        llm = _structured_rm_llm(captured, forecast)
         rm = create_research_manager(llm)
         result = rm(_make_rm_state())
         ip = result["investment_plan"]
-        assert "**Recommendation**: Overweight" in ip
+        assert "**Probability Up**: 0.65" in ip
         assert "**Rationale**: Bull case" in ip
-        assert "**Strategic Actions**: Build position" in ip
+        assert "**Uncertainty**: Limited evidence." in ip
+        assert "final_probability_up" not in result
 
-    def test_prompt_uses_5_tier_rating_scale(self):
-        """The RM prompt must list all five tiers so the schema enum matches user expectations."""
+    def test_final_forecast_prompt_uses_horizon_without_holdings(self):
         captured = {}
         llm = _structured_rm_llm(captured)
-        rm = create_research_manager(llm)
-        rm(_make_rm_state())
+        rm = create_research_manager(llm, final=True)
+        result = rm(_make_rm_state())
         prompt = captured["prompt"]
-        for tier in ("Buy", "Overweight", "Hold", "Underweight", "Sell"):
-            assert f"**{tier}**" in prompt, f"missing {tier} in prompt"
+        assert "Exit: 2026-01-09 at the adjusted open" in prompt
+        assert "Forecast horizon: 3 trading days" in prompt
+        assert "sensitive current holdings" not in prompt
+        assert result["final_probability_up"] == 0.5
+        assert result["final_target_weight"] == 0
+        assert result["final_rating"] == "Hold"
+
+    @pytest.mark.parametrize("probability", [None, -0.1, 1.1, float("nan"), True, "0.8"])
+    def test_invalid_final_structured_forecast_stops_without_fallback(self, probability):
+        llm = _structured_rm_llm({}, {"probability_up": probability, "rationale": "r", "uncertainty": "u"})
+        with pytest.raises(ValueError, match="No valid Research Manager forecast"):
+            create_research_manager(llm, final=True)(_make_rm_state())
+        llm.invoke.assert_not_called()
 
     def test_falls_back_to_freetext_when_structured_unavailable(self):
         plain_response = "**Recommendation**: Sell\n\n**Rationale**: ...\n\n**Strategic Actions**: ..."
@@ -434,17 +452,11 @@ def _structured_sentiment_llm(captured: dict, report: SentimentReport | None = N
 class TestSentimentAnalystAgent:
     @pytest.fixture(autouse=True)
     def _stub_prefetched_sources(self, monkeypatch):
-        """Stub the sources the analyst pre-fetches before prompting.
-
-        create_sentiment_analyst fetches news, StockTwits and Reddit itself, so
-        without this these tests hit the live network. A real Reddit 429 then
-        backs the fetcher off for a minute per subreddit, which is what turned
-        this file into a multi-minute hang.
-        """
+        """Stub the sources the analyst pre-fetches before prompting."""
         from tradingagents.agents.analysts import sentiment_analyst as sentiment
 
         monkeypatch.setattr(sentiment, "fetch_stocktwits_messages", lambda *a, **k: "st")
-        monkeypatch.setattr(sentiment, "fetch_reddit_posts", lambda *a, **k: "rd")
+        monkeypatch.setattr(sentiment, "jev_screen", lambda *a: None)
         monkeypatch.setattr(sentiment.get_news, "func", lambda *a, **k: "news", raising=False)
 
     def test_structured_path_produces_rendered_markdown(self):
@@ -492,13 +504,12 @@ class TestSentimentAnalystAgent:
 @pytest.mark.parametrize("source", [
     pytest.param(lambda: ResearchPlan.model_fields["recommendation"].description, id="ResearchPlan.recommendation"),
     pytest.param(lambda: PortfolioDecision.model_fields["rating"].description, id="PortfolioDecision.rating"),
-    pytest.param(lambda: inspect.getsource(create_research_manager), id="research_manager prompt"),
     pytest.param(lambda: inspect.getsource(create_portfolio_manager), id="portfolio_manager prompt"),
 ])
 def test_conflict_alone_is_not_a_hold_trigger(source):
     # The debate always contains conflicting arguments, so a Hold condition that
     # conflict satisfies fires on every run and swallows directional calls
-    # (#1321). All four decision sites must state the same rule.
+    # (#1321). Rating prompts and schemas must state the same rule.
     text = " ".join(source().split())
     assert "conflict alone is not a reason to Hold" in text or \
         "Conflicting arguments alone are not a reason to Hold" in text

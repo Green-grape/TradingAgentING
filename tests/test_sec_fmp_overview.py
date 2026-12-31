@@ -113,8 +113,10 @@ def test_hybrid_uses_sec_fiscal_periods_and_dated_fmp_valuations(
         return _response([])
 
     monkeypatch.setattr(fmp, "get_scrubbed", quote)
-    result = json.loads(sec_fmp_overview.get_fundamentals(symbol, cutoff.isoformat()))
-    assert result["AsOf"] == cutoff.isoformat()
+    result = json.loads(
+        sec_fmp_overview.get_fundamentals(symbol, filed.isoformat(), price_date=filed.isoformat())
+    )
+    assert result["AsOf"] == filed.isoformat()
     assert result["FiscalYearEnd"] == month
     assert result["LatestQuarter"] == fiscal_end
     assert result["PriceDate"] == filed.isoformat()
@@ -186,7 +188,7 @@ def test_merge_protects_sec_and_allows_only_owned_fields(monkeypatch, stub_sec):
         },
         calculations={"DividendYield": "FMP formula"},
     )
-    monkeypatch.setattr(sec_fmp_overview, "market_overview", lambda *_: market)
+    monkeypatch.setattr(sec_fmp_overview, "market_overview", lambda *_, **__: market)
     result = json.loads(sec_fmp_overview.get_fundamentals("AAPL", "2025-06-30"))
     assert result["DividendYield"] == 0.01
     assert result["Sources"]["DividendYield"] == "SEC yield source"

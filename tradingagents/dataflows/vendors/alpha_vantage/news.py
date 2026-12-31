@@ -1,9 +1,43 @@
+import json
+from datetime import UTC, date, datetime, timedelta
+
 from tradingagents.dataflows.config import get_config
-from tradingagents.dataflows.date_window import withhold_undisclosed_trades
+from tradingagents.dataflows.date_window import NEW_YORK, ny_day_start, withhold_undisclosed_trades
+from tradingagents.dataflows.errors import VendorUnavailableError
 from tradingagents.dataflows.vendors.alpha_vantage.common import (
     _make_api_request,
-    format_datetime_for_api,
 )
+
+
+def _news_window(start_date, end_date, **params):
+    start = ny_day_start(date.fromisoformat(start_date))
+    stop = ny_day_start(date.fromisoformat(end_date) + timedelta(days=1))
+    raw = _make_api_request(
+        "NEWS_SENTIMENT",
+        {**params, "time_from": start.strftime("%Y%m%dT%H%M"), "time_to": stop.strftime("%Y%m%dT%H%M")},
+    )
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else raw
+        feed = data["feed"]
+        if not isinstance(feed, list):
+            raise ValueError("invalid feed")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise VendorUnavailableError("Alpha Vantage returned no valid timestamped news feed") from exc
+    eligible = []
+    missing = 0
+    for item in feed:
+        try:
+            published = datetime.strptime(item["time_published"], "%Y%m%dT%H%M%S").replace(tzinfo=UTC)
+        except (KeyError, TypeError, ValueError):
+            missing += 1
+            continue
+        if start <= published < stop:
+            eligible.append({**item, "published_at_new_york": published.astimezone(NEW_YORK).isoformat()})
+    return {
+        **data, "feed": eligible, "items": str(len(eligible)),
+        "publication_window_new_york": [start_date, end_date],
+        "undated_items_excluded": missing,
+    }
 
 
 def get_news(ticker, start_date, end_date) -> dict[str, str] | str:
@@ -20,16 +54,9 @@ def get_news(ticker, start_date, end_date) -> dict[str, str] | str:
         Dictionary containing news sentiment data or JSON string.
     """
 
-    # Without a limit the endpoint returns 50 articles, each with per-ticker
-    # sentiment arrays, and all of it reaches the prompt.
-    params = {
-        "tickers": ticker,
-        "time_from": format_datetime_for_api(start_date),
-        "time_to": format_datetime_for_api(end_date, end_of_day=True),
-        "limit": str(get_config()["news_article_limit"]),
-    }
-
-    return _make_api_request("NEWS_SENTIMENT", params)
+    return _news_window(
+        start_date, end_date, tickers=ticker, limit=str(get_config()["news_article_limit"]),
+    )
 
 
 def get_global_news(
@@ -49,26 +76,17 @@ def get_global_news(
     Returns:
         Dictionary containing global news sentiment data or JSON string.
     """
-    from datetime import datetime, timedelta
-
     config = get_config()
     if look_back_days is None:
         look_back_days = config["global_news_lookback_days"]
     if limit is None:
         limit = config["global_news_article_limit"]
 
-    curr_dt = datetime.strptime(as_of_date, "%Y-%m-%d")
-    start_dt = curr_dt - timedelta(days=look_back_days)
-    start_date = start_dt.strftime("%Y-%m-%d")
-
-    params = {
-        "topics": "financial_markets,economy_macro,economy_monetary",
-        "time_from": format_datetime_for_api(start_date),
-        "time_to": format_datetime_for_api(as_of_date, end_of_day=True),
-        "limit": str(limit),
-    }
-
-    return _make_api_request("NEWS_SENTIMENT", params)
+    start = date.fromisoformat(as_of_date) - timedelta(days=look_back_days)
+    return _news_window(
+        start.isoformat(), as_of_date,
+        topics="financial_markets,economy_macro,economy_monetary", limit=str(limit),
+    )
 
 
 def get_insider_transactions(

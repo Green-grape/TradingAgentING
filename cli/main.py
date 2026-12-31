@@ -11,6 +11,7 @@ from cli.prompts import filter_analysts_for_asset_type, parse_analysts
 from cli.run import run_analysis
 from tradingagents.backtest import iter_grid, run_backtest, summarize
 from tradingagents.default_config import DEFAULT_CONFIG
+from tradingagents.forecast import DEFAULT_FORECAST_HORIZON, GraphMode
 from tradingagents.llm_clients.openai_client import SIGNED_IN_PROVIDERS
 from tradingagents.portfolio import load_portfolio
 
@@ -55,6 +56,10 @@ def analyze(
     ),
     ticker: str = typer.Option(None, "--ticker", help="Ticker to analyze, e.g. NVDA or 0700.HK; skips the prompt"),
     date: str = typer.Option(None, "--date", help="Analysis date, YYYY-MM-DD; skips the prompt"),
+    forecast_horizon: int | None = typer.Option(
+        None, "--forecast-horizon", min=1, help=f"Forecast horizon in trading days (default: {DEFAULT_FORECAST_HORIZON}).",
+    ),
+    mode: GraphMode | None = typer.Option(None, "--mode", help="Agent graph to run (default: full)."),
     analysts: str = typer.Option(
         None, "--analysts", help="Comma-separated analysts, e.g. market,news; skips the prompt"
     ),
@@ -89,7 +94,13 @@ def analyze(
             raise typer.Exit(code=1) from None
 
     try:
-        flags = {"ticker": ticker, "date": date, "analysts": analysts, "save": save, "show": show, "html": html}
+        flags = {
+            "ticker": ticker, "date": date, "analysts": analysts, "save": save, "show": show, "html": html,
+        }
+        if forecast_horizon is not None:
+            flags["forecast_horizon"] = forecast_horizon
+        if mode is not None:
+            flags["mode"] = mode.value
         run_analysis(checkpoint=checkpoint, portfolio=portfolio_context, flags=flags)
     except _NO_CONSOLE_ERRORS:
         # A terminal with no console buffer cannot host the interactive prompts.
@@ -108,14 +119,18 @@ def analyze(
 def weight_backtest(
     ticker: str = typer.Argument(..., help="Single stock ticker, e.g. AAPL"),
     start: str = typer.Option(..., "--start", help="Start date for the first analysis, YYYY-MM-DD"),
-    end: str = typer.Option(..., "--end", help="Last valuation date, YYYY-MM-DD"),
+    end: str = typer.Option(..., "--end", help="Latest forecast exit date, YYYY-MM-DD"),
     cash: float = typer.Option(10000.0, "--cash", help="Initial capital in USD"),
     analysts: str = typer.Option("market,news", "--analysts", help="Analysts to run"),
+    every: int = typer.Option(
+        DEFAULT_FORECAST_HORIZON, "--every", min=1, help="Rebalance interval and forecast horizon in trading days.",
+    ),
+    mode: GraphMode = typer.Option(GraphMode.FULL, "--mode", help="Agent graph to run."),
     probability_sizing: bool = typer.Option(
         False, "--probability-sizing", help="Convert the model's upside probability to a signed weight.",
     ),
 ):
-    """Simulate a weekly, agent-sized single-stock portfolio."""
+    """Simulate an agent-sized single-stock portfolio over complete forecast windows."""
     from tradingagents.weight_backtest import run_weight_backtest
 
     try:
@@ -125,6 +140,8 @@ def weight_backtest(
             analysts=[a.value for a in chosen],
             progress=lambda day: console.print(f"Analyzing {ticker} on {day}..."),
             probability_sizing=probability_sizing,
+            every=every,
+            mode=mode,
         )
     except Exception as exc:
         console.print(f"[red]{escape(str(exc))}[/red]")
@@ -132,6 +149,7 @@ def weight_backtest(
     console.print(f"Final value on {last}: ${final:,.2f}; return: {(final / cash - 1):+.2%}")
     trade_count = sum(row["trade_quantity"] != 0 for row in rows)
     console.print(f"Trades: {trade_count}. Decisions: {len(rows) - 1}. Details: {path}")
+    console.print(f"Benchmark and timing: {path.with_name('summary.json')}")
 
 
 @app.command()

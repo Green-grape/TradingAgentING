@@ -9,13 +9,13 @@ import json
 import logging
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
-from datetime import UTC, datetime, time
+from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from urllib.request import Request, urlopen
 
 from tradingagents.dataflows.config import get_config
-from tradingagents.dataflows.date_window import coverage_gap, to_utc
+from tradingagents.dataflows.date_window import NEW_YORK, coverage_gap, ny_date, ny_day_start, to_utc
 from tradingagents.dataflows.symbols import crypto_base, safe_ticker_component
 
 logger = logging.getLogger(__name__)
@@ -306,21 +306,21 @@ def fetch_stocktwits_messages(
     end_date: str | None = None,
     screen=None,
 ) -> str:
-    """Return formatted posts. Windows ending before today UTC are archive-only.
+    """Return formatted posts. Windows ending before today in New York are archive-only.
 
-    Dates include the whole UTC day. Historical windows filter and screen one
+    Dates include the whole New York calendar day. Historical windows filter and screen one
     reconstructed archive page. A live window with a start before today also
     reads the archive. With no dates the public stream is the only source.
     """
     try:
         symbol = safe_ticker_component(_stocktwits_symbol(ticker))
         start = (
-            datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=UTC)
+            ny_day_start(date.fromisoformat(start_date))
             if start_date
             else _EARLIEST
         )
         end = (
-            datetime.combine(datetime.strptime(end_date, "%Y-%m-%d").date(), time.max, UTC)
+            ny_day_start(date.fromisoformat(end_date) + timedelta(days=1)) - timedelta(microseconds=1)
             if end_date
             else _LATEST
         )
@@ -330,7 +330,7 @@ def fetch_stocktwits_messages(
         return "<stocktwits unavailable: invalid date window>"
 
     now = _utc_now()
-    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    today = ny_day_start(ny_date(now))
     dated = bool(start_date or end_date)
     historical = end < today
     archive = (
@@ -353,7 +353,7 @@ def fetch_stocktwits_messages(
     provenance = f"Source: {source}"
     if dated:
         window = f"{start_date or 'open'}..{end_date or 'open'}"
-        provenance += f"\nRequested window: {window}"
+        provenance += f"\nRequested window (America/New_York): {window}"
         # The latest stream is newest-first. Its oldest dated item provides
         # evidence of where this particular response reaches back.
         live_times = [_created_at(post) for post in live]
@@ -361,7 +361,7 @@ def fetch_stocktwits_messages(
         ranges = archive.ranges
         if live_times and all(live_times) and not live_problem and live_from <= now:
             ranges = (*ranges, (live_from, now))
-        observed_end = now if not end_date or end.date() == today.date() else end
+        observed_end = now if not end_date or ny_date(end) == ny_date(now) else end
         complete = (
             start <= observed_end
             and not live_problem
@@ -394,7 +394,7 @@ def fetch_stocktwits_messages(
             if messages:
                 newest, oldest = _created_at(messages[0]), _created_at(messages[-1])
                 provenance += (
-                    f"\nObserved message dates in window: {oldest.date()}..{newest.date()}"
+                    f"\nObserved message dates in window: {ny_date(oldest)}..{ny_date(newest)}"
                 )
             if mixed:
                 live_count = len(_within_window(live, start, end))
@@ -438,7 +438,8 @@ def _format_stocktwits_messages(messages, ticker, limit, screen, provenance) -> 
     lines = []
     bullish = bearish = unlabeled = 0
     for m in messages[:limit]:
-        created = m.get("created_at", "")
+        stamp = _created_at(m)
+        created = stamp.astimezone(NEW_YORK).isoformat() if stamp else ""
         user = _username(m)
         sentiment = _sentiment(m)
         body = _body(m).replace("\n", " ").strip()

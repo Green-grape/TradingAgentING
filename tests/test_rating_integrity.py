@@ -173,7 +173,7 @@ def test_the_cli_says_when_a_run_produced_no_usable_rating(monkeypatch, tmp_path
 @pytest.mark.unit
 @pytest.mark.parametrize("module, factory, must_name", [
     ("tradingagents.agents.managers.portfolio_manager", "create_portfolio_manager", "Rating"),
-    ("tradingagents.agents.managers.research_manager", "create_research_manager", "Recommendation"),
+    ("tradingagents.agents.managers.research_manager", "create_research_manager", "Probability Up"),
     ("tradingagents.agents.trader.trader", "create_trader", "Action"),
 ])
 def test_a_decision_prompt_states_the_shape_of_its_answer(module, factory, must_name):
@@ -212,7 +212,7 @@ def test_a_decision_prompt_states_the_shape_of_its_answer(module, factory, must_
     prompt = " ".join(seen)
     assert "## Output" in prompt, "no output-format section in the prompt"
     section = prompt.split("## Output", 1)[1]
-    assert f"**{must_name}**" in section, section[:300]
+    assert f"{must_name}:" in section.replace("**", ""), section[:300]
 
 
 @pytest.mark.unit

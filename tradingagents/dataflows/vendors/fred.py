@@ -228,7 +228,7 @@ def get_macro_data(
         {
             "series_id": series_id,
             "observation_start": start_date,
-            "observation_end": as_of_date,
+            "observation_end": pit,
             "sort_order": "asc",
             **realtime,
         },
@@ -238,7 +238,9 @@ def get_macro_data(
     points = [
         (o["date"], o["value"])
         for o in observations
-        if o.get("value") not in (".", None, "")
+        if start_date <= o.get("date", "") <= pit
+        and o.get("realtime_start", pit) <= pit <= o.get("realtime_end", pit)
+        and o.get("value") not in (".", None, "")
     ]
 
     header = (
@@ -246,7 +248,8 @@ def get_macro_data(
         f"- Units: {units}\n"
         f"- Frequency: {frequency}"
         f"{f' ({seasonal})' if seasonal else ''}\n"
-        f"- Window: {start_date} to {as_of_date}\n"
+        f"- Observation window: {start_date} to {pit}\n"
+        f"- Data vintage: {pit} (ALFRED publication date)\n"
     )
 
     if not points:

@@ -8,6 +8,7 @@ the wiring: a restructure that drops a node, a tool or an edge fails here.
 from __future__ import annotations
 
 import copy
+import json
 import time
 
 import pandas as pd
@@ -33,8 +34,8 @@ TEXT = "Report.\n\n**Rating**: Overweight\n\nFINAL TRANSACTION PROPOSAL: **BUY**
 
 STRUCTURED = {
     schemas.UpsideForecast: schemas.UpsideForecast(probability_up=0.6),
-    schemas.ResearchPlan: schemas.ResearchPlan(
-        recommendation=schemas.PortfolioRating.OVERWEIGHT, rationale="r", strategic_actions="a"),
+    schemas.ResearchForecast: schemas.ResearchForecast(
+        probability_up=0.6, rationale="r", uncertainty="u"),
     schemas.TraderProposal: schemas.TraderProposal(action=schemas.TraderAction.BUY, reasoning="r"),
     # The thesis quotes another party's rating; the decision is still the PM's own.
     schemas.PortfolioDecision: schemas.PortfolioDecision(
@@ -115,7 +116,7 @@ def offline(monkeypatch, tmp_path):
     monkeypatch.setattr(snapshot, "load_ohlcv",
                         lambda *a, **k: called.add("ohlcv") or prices.copy())
     monkeypatch.setattr(sentiment_analyst, "fetch_stocktwits_messages", lambda *a, **k: "no posts")
-    monkeypatch.setattr(sentiment_analyst, "fetch_reddit_posts", lambda *a, **k: "no posts")
+    monkeypatch.setattr(sentiment_analyst, "jev_screen", lambda *a: None)
     monkeypatch.setattr(setup, "get_sec_earnings", lambda *a: "")
     monkeypatch.setattr(yahoo_market.yf, "Ticker", lambda s: type("T", (), {"info": {"longName": "NVIDIA"}})())
     context._identity.cache_clear()
@@ -138,6 +139,7 @@ def test_a_full_run_reaches_a_logged_decision(tmp_path, monkeypatch, offline, st
     state, signal = graph.propagate("NVDA", TRADE_DATE)
 
     assert signal == state["final_rating"] == "Overweight"
+    assert state["mode"] == "full" and state["forecast_horizon"] == 5
     for key in ("market_report", "sentiment_report", "news_report", "fundamentals_report",
                 "investment_plan", "trader_investment_plan", "final_trade_decision"):
         assert state[key].strip(), key
@@ -165,6 +167,35 @@ def test_probability_sizing_graph_emits_probability(tmp_path, monkeypatch, offli
 
 
 @pytest.mark.unit
+def test_research_mode_finishes_at_manager_and_saves_forecast(tmp_path, monkeypatch, offline):
+    from tradingagents.forecast import probability_to_weight
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Research mode attempted to construct a downstream agent")
+
+    for factory in ("create_trader", "create_aggressive_debator", "create_neutral_debator",
+                    "create_conservative_debator", "create_portfolio_manager"):
+        monkeypatch.setattr(setup, factory, unexpected)
+    graph = _graph(tmp_path, monkeypatch, ScriptedModel(structured=True), mode="research", forecast_horizon=3)
+    initial = graph.create_run_state("NVDA", TRADE_DATE)
+    assert initial["forecast_horizon"] == 3
+    assert set(graph.graph.get_graph().nodes).isdisjoint({"Trader", "Portfolio Manager", "Memory Log"})
+    state, signal = graph.propagate("NVDA", TRADE_DATE)
+    assert state["mode"] == "research" and state["forecast_horizon"] == 3
+    assert state["risk_debate_state"]["count"] == 0
+    assert signal == "Buy"
+    assert state["final_probability_up"] == 0.6
+    assert state["final_target_weight"] == pytest.approx(probability_to_weight(0.6))
+    path = next(tmp_path.glob("results/NVDA/TradingAgentsStrategy_logs/*.json"))
+    saved = json.loads(path.read_text())
+    assert saved["forecast_horizon"] == 3 and saved["run_settings"]["mode"] == "research"
+    assert saved["final_probability_up"] == state["final_probability_up"]
+    report = graph.save_reports(state, "NVDA", tmp_path / "report")
+    assert "**Target Weight**" in report.read_text()
+    assert "Portfolio Manager" not in report.read_text()
+
+
+@pytest.mark.unit
 def test_official_earnings_reaches_both_analysts_and_pm(tmp_path, monkeypatch, offline):
     evidence = "Test SEC exhibit: adjusted EPS guidance of $19.50 to $20.00"
     fetches = []
@@ -181,10 +212,11 @@ def test_official_earnings_reaches_both_analysts_and_pm(tmp_path, monkeypatch, o
     graph = _graph(tmp_path, monkeypatch, ScriptedModel())
     state, _ = graph.propagate("NVDA", TRADE_DATE)
 
-    assert fetches == [("NVDA", TRADE_DATE)]
+    assert state["information_cutoff_date"] == "2026-01-11"
+    assert fetches == [("NVDA", state["information_cutoff_date"])]
     assert state["sec_earnings"] == evidence
-    for marker in ("Item 2.02 exhibit for the announced quarter",
-                   "news researcher", "As the Portfolio Manager"):
+    for marker in ("When SEC earnings evidence is supplied", "Use the supplied SEC Item 2.02",
+                   "As the Portfolio Manager"):
         assert any(marker in prompt and evidence in prompt for prompt in prompts)
 
 

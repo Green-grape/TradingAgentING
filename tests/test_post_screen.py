@@ -259,7 +259,7 @@ def test_the_first_failure_cancels_the_requests_not_yet_sent(jev, post, monkeypa
 
 
 @pytest.mark.unit
-def test_the_sentiment_analyst_hands_the_screen_to_both_social_fetchers(monkeypatch):
+def test_the_sentiment_analyst_hands_the_screen_to_stocktwits(monkeypatch):
     from langchain_core.messages import AIMessage
 
     from tradingagents.agents.analysts import sentiment_analyst
@@ -268,8 +268,8 @@ def test_the_sentiment_analyst_hands_the_screen_to_both_social_fetchers(monkeypa
     seen = []
     monkeypatch.setattr(sentiment_analyst, "jev_screen", lambda ticker: screen)
     monkeypatch.setattr(sentiment_analyst.get_news, "func", lambda *a: "news")
-    for name in ("fetch_stocktwits_messages", "fetch_reddit_posts"):
-        monkeypatch.setattr(sentiment_analyst, name, lambda *a, screen=None, **k: seen.append(screen) or "")
+    monkeypatch.setattr(sentiment_analyst, "fetch_stocktwits_messages",
+                        lambda *a, screen=None, **k: seen.append(screen) or "")
 
     class _LLM:
         def with_structured_output(self, *a, **k):
@@ -281,7 +281,7 @@ def test_the_sentiment_analyst_hands_the_screen_to_both_social_fetchers(monkeypa
     node = sentiment_analyst.create_sentiment_analyst(_LLM())
     node({"company_of_interest": "NVDA", "trade_date": "2026-01-09", "messages": []})
 
-    assert seen == [screen, screen]
+    assert seen == [screen]
 
 
 @pytest.mark.unit

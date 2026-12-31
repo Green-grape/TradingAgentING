@@ -27,6 +27,7 @@ from cli.stats_handler import StatsCallbackHandler
 from tradingagents.agents.rating import is_review, run_rating
 from tradingagents.dataflows.symbols import safe_ticker_component
 from tradingagents.default_config import DEFAULT_CONFIG
+from tradingagents.forecast import GraphMode
 from tradingagents.graph.analyst_execution import (
     build_analyst_execution_plan,
 )
@@ -111,6 +112,8 @@ def run_analysis(checkpoint: bool | None = None, portfolio=None, flags=None):
     selections = get_user_selections(flags)
 
     config = _build_run_config(selections, checkpoint)
+    config.update({key: flags[key] for key in ("mode", "forecast_horizon") if key in flags})
+    mode = GraphMode(config.get("mode", GraphMode.FULL))
 
     stats_handler = StatsCallbackHandler()
 
@@ -127,7 +130,7 @@ def run_analysis(checkpoint: bool | None = None, portfolio=None, flags=None):
         callbacks=[stats_handler],
     )
 
-    message_buffer.init_for_analysis(selected_analyst_keys)
+    message_buffer.init_for_analysis(selected_analyst_keys, mode=mode)
 
     # Track start time for elapsed display
     start_time = time.time()
@@ -290,7 +293,8 @@ def run_analysis(checkpoint: bool | None = None, portfolio=None, flags=None):
                             "investment_plan", f"### Research Manager Decision\n{judge}"
                         )
                         update_research_team_status("completed")
-                        message_buffer.update_agent_status("Trader", "in_progress")
+                        if mode is GraphMode.FULL:
+                            message_buffer.update_agent_status("Trader", "in_progress")
 
                 # Trading Team
                 if chunk.get("trader_investment_plan"):
@@ -307,7 +311,7 @@ def run_analysis(checkpoint: bool | None = None, portfolio=None, flags=None):
                     agg_hist = risk_state.get("aggressive_history", "").strip()
                     con_hist = risk_state.get("conservative_history", "").strip()
                     neu_hist = risk_state.get("neutral_history", "").strip()
-                    judge = (chunk.get("final_trade_decision") or "").strip()
+                    judge = (chunk.get("final_trade_decision") or "").strip() if mode is GraphMode.FULL else ""
 
                     if agg_hist:
                         if message_buffer.agent_status.get("Aggressive Analyst") != "completed":
@@ -368,7 +372,10 @@ def run_analysis(checkpoint: bool | None = None, portfolio=None, flags=None):
 
         for section in message_buffer.report_sections:
             if section in final_state:
-                message_buffer.update_report_section(section, final_state[section])
+                rendered = final_state[section]
+                if section == "investment_plan" and mode is GraphMode.RESEARCH:
+                    rendered = final_state["final_trade_decision"]
+                message_buffer.update_report_section(section, rendered)
 
         update_display(layout, stats_handler=stats_handler, start_time=start_time)
 

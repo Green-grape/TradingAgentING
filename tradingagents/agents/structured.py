@@ -5,12 +5,12 @@ canonical pattern:
 
 1. At agent creation, wrap the LLM with ``with_structured_output(Schema)``
    so the model returns a typed Pydantic instance. If the provider does
-   not support structured output (rare; mostly older Ollama models), the
-   wrap is skipped and the agent uses free-text generation instead.
+   not support structured output, the wrap is skipped and the caller decides
+   whether to use free-text generation.
 2. At invocation, run the structured call and render the result back to
    markdown. If the structured call itself fails for any reason
    (malformed JSON from a weak model, transient provider issue), fall
-   back to a plain ``llm.invoke`` so the pipeline never blocks.
+   back to a plain ``llm.invoke`` when the caller accepts free text.
 
 Centralising the pattern here keeps the agent factories small and ensures
 all three agents log the same warnings when fallback fires.
@@ -42,15 +42,13 @@ NO_EXTERNAL_TOOLS = (
 def bind_structured(llm: Any, schema: type[T], agent_name: str) -> Any | None:
     """Return ``llm.with_structured_output(schema)`` or ``None`` if unsupported.
 
-    Logs a warning when the binding fails so the user understands the agent
-    will use free-text generation for every call instead of one-shot fallback.
+    Logs a warning when the binding fails.
     """
     try:
         return llm.with_structured_output(schema)
     except (NotImplementedError, AttributeError) as exc:
         logger.warning(
-            "%s: provider does not support with_structured_output (%s); "
-            "falling back to free-text generation",
+            "%s: provider does not support with_structured_output (%s)",
             agent_name, exc,
         )
         return None
@@ -69,13 +67,12 @@ def invoke_structured(structured_llm: Any | None, prompt: Any, agent_name: str) 
         result = structured_llm.invoke(prompt)
         if result is None:
             # A thinking model can answer in plain text instead of calling
-            # the tool, leaving the parser with nothing to return. Treat it
-            # as a structured miss and fall back, with a clear reason.
+            # the tool, leaving the parser with nothing to return.
             raise ValueError("structured output returned no parsed result")
         return result
     except Exception as exc:
         logger.warning(
-            "%s: structured-output invocation failed (%s); retrying once as free text",
+            "%s: structured-output invocation failed (%s)",
             agent_name, exc,
         )
         return None

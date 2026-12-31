@@ -233,6 +233,7 @@ def route_to_vendor(method: str, *args, **kwargs):
     else:
         vendor_chain = all_available_vendors
 
+    price_date = kwargs.pop("price_date", None) if method == "get_fundamentals" else None
     last_no_data: NoMarketDataError | None = None
     last_unavailable: VendorUnavailableError | None = None
     failed: Exception | None = None  # a vendor that raised something untyped
@@ -242,6 +243,8 @@ def route_to_vendor(method: str, *args, **kwargs):
         impl_func = vendor_impl[0] if isinstance(vendor_impl, list) else vendor_impl
 
         try:
+            if price_date and vendor == "sec_fmp":
+                return impl_func(*args, price_date=price_date, **kwargs)
             return impl_func(*args, **kwargs)
         except VendorUnavailableError as e:
             logger.warning(

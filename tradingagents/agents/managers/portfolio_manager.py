@@ -10,7 +10,10 @@ free-text generation and the rating is read from that text.
 
 from __future__ import annotations
 
+from pydantic import ValidationError
+
 from tradingagents.agents.context import (
+    get_forecast_context_from_state,
     get_instrument_context_from_state,
     get_language_instruction,
     get_portfolio_context_from_state,
@@ -26,6 +29,7 @@ from tradingagents.agents.structured import (
     bind_structured,
     invoke_structured,
 )
+from tradingagents.forecast import rating_from_probability
 
 
 def create_portfolio_manager(
@@ -49,6 +53,7 @@ def create_portfolio_manager(
         if weight_backtest:
             execution_instructions = """
 The simulator uses only the structured target_weight to rebalance once at the next trading session's open.
+The resulting exposure is evaluated through the exit specified in the forecast objective.
 Set target_weight to a single number for the desired exposure after that rebalance. From an all-cash
 portfolio, choose positive for a new long, zero to stay in cash, or negative for a new short.
 The Target Weight line displays the exact value from target_weight. Describe the next-open decision
@@ -77,6 +82,8 @@ figures and forward guidance. Explain the release's effect on the decision when 
         prompt = f"""As the Portfolio Manager, synthesize the risk analysts' debate and deliver the final trading decision.
 
 {instrument_context}
+
+{get_forecast_context_from_state(state)}
 
 {portfolio_context}
 
@@ -111,7 +118,7 @@ Write these sections, in this order, starting with the rating on its own line:
 - **Executive Summary**: the call and how to act on it
 - **Investment Thesis**: the evidence that decided it, and what would change it
 
-{NO_EXTERNAL_TOOLS}{get_language_instruction()}"""
+{NO_EXTERNAL_TOOLS}{get_language_instruction(decision_labels="the Rating")}"""
 
         # The typed rating is the decision; the rendered text only carries it.
         # Read back from text, a rating the thesis quotes could replace it.
@@ -159,10 +166,9 @@ def create_probability_forecaster(llm):
     def forecast(state) -> dict:
         debate = state["risk_debate_state"]
         prompt = f"""Estimate a single probability for {state['company_of_interest']}.
-Use only evidence available through the close of {state['trade_date']}.
-The event is that the adjusted opening price five trading sessions after the
-next session's open is strictly greater than the adjusted price at that next open.
-Forecast the asset's return without conditioning on current holdings.
+{get_forecast_context_from_state(state)}
+Estimate the probability that the exit adjusted open is strictly greater than the entry adjusted open.
+Forecast the asset's return without conditioning on current holdings or risk preferences.
 Return only probability_up as a number from 0 to 1. Use 0.5 when the evidence
 supports equal odds. Synthesize the evidence without treating a trade proposal
 or its position size as a probability.
@@ -174,15 +180,15 @@ Risk debate: {debate['history']}
 Official SEC earnings evidence: {state.get('sec_earnings', '')}
 
 {NO_EXTERNAL_TOOLS}"""
-        decision = invoke_structured(
-            structured_llm, prompt, "Portfolio Manager upside forecast"
-        )
-        if decision is None:
+        parsed = invoke_structured(structured_llm, prompt, "Portfolio Manager upside forecast")
+        try:
+            decision = UpsideForecast.model_validate(parsed)
+        except ValidationError as exc:
             raise ValueError(
                 f"No valid PM upside probability for {state['trade_date']}; stopping"
-            )
+            ) from exc
         probability = decision.probability_up
-        rating = "Buy" if probability > 0.5 else "Sell" if probability < 0.5 else "Hold"
+        rating = rating_from_probability(probability)
         return {
             "risk_debate_state": {**debate, "latest_speaker": "Judge"},
             "final_trade_decision": f"**Rating**: {rating}\n\n**Probability Up**: {probability}",

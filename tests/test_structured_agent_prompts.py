@@ -59,14 +59,12 @@ def test_trader_prompt_states_constraint():
 
 @pytest.mark.unit
 def test_research_manager_prompt_states_constraint():
-    from tradingagents.agents.schemas import PortfolioRating, ResearchPlan
+    from tradingagents.agents.schemas import ResearchForecast
 
     captured = {}
     llm = _capturing_llm(
         captured,
-        ResearchPlan(
-            recommendation=PortfolioRating.BUY, rationale="x", strategic_actions="y"
-        ),
+        ResearchForecast(probability_up=0.6, rationale="x", uncertainty="y"),
     )
     create_research_manager(llm)({
         "company_of_interest": "NVDA",
@@ -118,7 +116,7 @@ def test_sentiment_prompt_states_constraint(monkeypatch):
 
     # Pre-fetched sources are stubbed so the prompt builds without network I/O.
     monkeypatch.setattr(sentiment, "fetch_stocktwits_messages", lambda *a, **k: "st")
-    monkeypatch.setattr(sentiment, "fetch_reddit_posts", lambda *a, **k: "rd")
+    monkeypatch.setattr(sentiment, "jev_screen", lambda *a: None)
     monkeypatch.setattr(sentiment.get_news, "func", lambda *a, **k: "news", raising=False)
 
     captured = {}
@@ -138,12 +136,14 @@ def test_sentiment_prompt_states_constraint(monkeypatch):
 
 @pytest.mark.unit
 def test_tool_using_analysts_keep_their_date_guidance():
-    # The analysts that really do call tools keep the wording that anchors their
-    # tool date ranges (#836) — this fix is scoped to no-tool agents.
-    import tradingagents.agents.analysts.market_analyst as market
-    import tradingagents.agents.analysts.news_analyst as news
-    for module in (market, news):
-        assert "tool-call date ranges" in inspect.getsource(module)
+    from tradingagents.agents.analysts import market_analyst, news_analyst
+    from tradingagents.agents.context import get_forecast_context_from_state
+
+    for module in (market_analyst, news_analyst):
+        assert "get_forecast_context_from_state(state)" in inspect.getsource(module)
+    guidance = get_forecast_context_from_state({"trade_date": "2026-01-15"})
+    assert "publication-based tool queries" in guidance
+    assert "price/indicator queries" in guidance
 
 
 @pytest.mark.unit
@@ -155,11 +155,11 @@ def test_constraint_text_is_unambiguous():
 
 
 @pytest.mark.unit
-def test_the_sentiment_prompt_names_the_subreddits_searched(monkeypatch):
+def test_the_sentiment_prompt_includes_prefetched_stocktwits(monkeypatch):
     from tradingagents.agents.schemas import SentimentBand, SentimentReport
 
-    monkeypatch.setattr(sentiment, "fetch_stocktwits_messages", lambda *a, **k: "st")
-    monkeypatch.setattr(sentiment, "fetch_reddit_posts", lambda *a, **k: "rd")
+    monkeypatch.setattr(sentiment, "fetch_stocktwits_messages", lambda *a, **k: "Stocktwits observation example")
+    monkeypatch.setattr(sentiment, "jev_screen", lambda *a: None)
     monkeypatch.setattr(sentiment.get_news, "func", lambda *a, **k: "news", raising=False)
     captured = {}
     llm = _capturing_llm(captured, SentimentReport(
@@ -170,5 +170,4 @@ def test_the_sentiment_prompt_names_the_subreddits_searched(monkeypatch):
         "asset_type": "crypto", "messages": [],
     })
     text = _prompt_text(captured["prompt"])
-    assert "r/Bitcoin, r/CryptoCurrency, r/CryptoMarkets" in text
-    assert "wallstreetbets" not in text
+    assert "Stocktwits observation example" in text

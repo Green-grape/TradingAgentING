@@ -12,12 +12,12 @@ import json
 import logging
 import math
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import repeat
 
 import requests
 
-from tradingagents.dataflows.date_window import is_historical, to_utc
+from tradingagents.dataflows.date_window import is_historical, ny_day_start, to_utc
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +176,7 @@ def _historical_odds(market: dict, cutoff_ts: int) -> str:
 
 
 def _get_historical_markets(topic: str, limit: int, as_of_date: date) -> str:
-    cutoff = datetime.combine(as_of_date, time(23, 59, 59), tzinfo=UTC)
+    cutoff = ny_day_start(as_of_date + timedelta(days=1)) - timedelta(seconds=1)
     cutoff_ts = int(cutoff.timestamp())
     candidates = _historical_candidates(topic, cutoff)
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -189,7 +189,8 @@ def _get_historical_markets(topic: str, limit: int, as_of_date: date) -> str:
 
     lines = [
         f'## Polymarket prediction markets: "{topic}"',
-        f"Historical as of {cutoff:%Y-%m-%d %H:%M:%S UTC}. Ranked by cumulative "
+        f"Historical as of {as_of_date} (America/New_York), through {cutoff:%Y-%m-%d %H:%M:%S UTC}. "
+        f"Ranked by cumulative "
         "indexed taker trade size (estimated historical volumeNum, in shares). "
         f"Candidates come from up to {HISTORICAL_SEARCH_PAGES} pages of the current Gamma search.",
     ]
@@ -216,7 +217,7 @@ def get_prediction_markets(topic: str, limit: int | None = None, as_of_date: str
         limit: Max markets to return (ranked by traded volume); ``None`` uses
             DEFAULT_LIMIT.
         as_of_date: The analysis date (YYYY-MM-DD or YYYYMMDD). Historical
-            dates use a cutoff at the end of the day in UTC.
+            dates use a cutoff at the end of the day in America/New_York.
 
     Returns:
         A markdown report of the most-traded markets matching the topic that

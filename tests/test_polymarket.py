@@ -119,7 +119,7 @@ class PolymarketResilienceTests(unittest.TestCase):
 
 @pytest.mark.unit
 def test_historical_ranking_uses_only_taker_size_through_january_31():
-    cutoff = int(datetime(2026, 1, 31, 23, 59, 59, tzinfo=UTC).timestamp())
+    cutoff = int(datetime(2026, 2, 1, 4, 59, 59, tzinfo=UTC).timestamp())
 
     def historical_market(name, gamma_volume, **overrides):
         return {
@@ -135,7 +135,7 @@ def test_historical_ranking_uses_only_taker_size_through_january_31():
     larger = historical_market("Historical leader", 100, closed=False, closedTime=None)
     incomplete = historical_market("Incomplete", 100_000)
     excluded = [
-        historical_market("Future market", 10_000, createdAt="2026-02-01T00:00:00Z"),
+        historical_market("Future market", 10_000, createdAt="2026-02-01T05:00:00Z"),
         historical_market("Already closed", 10_000, closedTime="2026-01-31T17:00:00Z"),
     ]
     trade_pages = []

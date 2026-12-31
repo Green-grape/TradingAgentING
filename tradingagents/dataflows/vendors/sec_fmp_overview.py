@@ -2,6 +2,7 @@
 
 import json
 import os
+from datetime import date, timedelta
 from functools import lru_cache
 
 from tradingagents.dataflows.fmp.overview import MarketClient, MarketOverview, market_overview
@@ -58,19 +59,23 @@ def _market_client(api_key: str) -> MarketClient:
     return MarketClient(api_key)
 
 
-def get_fundamentals(ticker: str, as_of_date: str | None = None) -> str:
-    """Return the overview available at the start of the requested New York date."""
-    cutoff = overview_cutoff(as_of_date)
+def get_fundamentals(
+    ticker: str, as_of_date: str | None = None, *, price_date: str | None = None,
+) -> str:
+    """Return the overview public through the requested New York date."""
+    as_of = overview_cutoff(as_of_date)
+    cutoff = as_of + timedelta(days=1)
+    price_day = min(date.fromisoformat(price_date), as_of) if price_date else None
     sec = load_overview(ticker, cutoff)
     fmp_key = os.getenv("FMP_API_KEY", "").strip()
     sharadar_key = os.getenv("SHARADAR_API_KEY", "").strip()
     payload, _, _ = build_overview(
-        sec, cutoff, _market_client(fmp_key) if fmp_key else None, sharadar_key
+        sec, cutoff, _market_client(fmp_key) if fmp_key else None, sharadar_key, price_day=price_day
     )
-    return json.dumps(payload, ensure_ascii=False, allow_nan=False)
+    return json.dumps({**payload, "AsOf": as_of.isoformat()}, ensure_ascii=False, allow_nan=False)
 
 
-def build_overview(sec, cutoff, market_client=None, sharadar_key="", *, audit=False):
+def build_overview(sec, cutoff, market_client=None, sharadar_key="", *, audit=False, price_day=None):
     """Assemble the public payload and keep provider evidence internal."""
     market = MarketOverview()
     additions = MarketOverview()
@@ -79,7 +84,9 @@ def build_overview(sec, cutoff, market_client=None, sharadar_key="", *, audit=Fa
     elif market_client is None:
         market.diagnostics["FMP"] = "missing FMP_API_KEY"
     else:
-        market = market_overview(market_client, sec.values["Symbol"], cutoff, sec)
+        market = market_overview(
+            market_client, sec.values["Symbol"], cutoff, sec, price_day=price_day,
+        )
     inapplicable = not_applicable(sec)
     market_values = {
         name: value
@@ -136,6 +143,7 @@ def build_overview(sec, cutoff, market_client=None, sharadar_key="", *, audit=Fa
                 sources,
                 dividend_events=market.dividend_events,
                 require_vintage=True,
+                price_day=price_day,
             )
             sharadar_backfill.merge(
                 values, missing, sources, calculations, market.diagnostics, fallback

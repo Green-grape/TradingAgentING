@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, timedelta
 from functools import wraps
 from urllib.parse import parse_qs, urlparse
 
@@ -111,7 +111,7 @@ def inputs(monkeypatch):
 
 
 def invoke():
-    return json.loads(sec_fmp_overview.get_fundamentals("TEST", CUTOFF.isoformat()))
+    return json.loads(sec_fmp_overview.get_fundamentals("TEST", (CUTOFF - timedelta(days=1)).isoformat()))
 
 
 def test_sharadar_fills_dated_dividends_and_sec_reconciled_valuations(inputs):
@@ -185,7 +185,7 @@ def test_sharadar_preserves_fmp_values_and_rejects_disagreeing_price(inputs, mon
     monkeypatch.setattr(
         sec_fmp_overview,
         "market_overview",
-        lambda *_: sharadar_overview.MarketOverview(
+        lambda *_, **__: sharadar_overview.MarketOverview(
             values={"DividendYield": 0.04, "PreviousClose": 20.1, "PriceDate": SESSION},
             sources={"DividendYield": "FMP", "PreviousClose": "FMP", "PriceDate": "FMP"},
         ),
@@ -216,7 +216,7 @@ def test_sharadar_only_substitutes_dividend_amount_with_fmp_declaration(inputs, 
     monkeypatch.setattr(
         sec_fmp_overview,
         "market_overview",
-        lambda *_: sharadar_overview.MarketOverview(dividend_events=declarations),
+        lambda *_, **__: sharadar_overview.MarketOverview(dividend_events=declarations),
     )
     result = invoke()
     assert result["DividendPerShare"] == 2

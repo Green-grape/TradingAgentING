@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 from datetime import UTC, datetime
 from unittest.mock import Mock
 
@@ -82,8 +83,8 @@ def test_historical_pages_use_publication_time_and_earliest_copy(sources):
     _page(
         root,
         [
-            _post(9, "2026-05-09T00:00:00Z", "after cutoff", "Bullish"),
-            _post(8, "2026-05-08T23:59:59Z", "later edit", "Bullish"),
+            _post(9, "2026-05-09T04:00:00Z", "after cutoff", "Bullish"),
+            _post(8, "2026-05-09T03:59:59Z", "later edit", "Bullish"),
         ],
         following=8,
     )
@@ -92,15 +93,15 @@ def test_historical_pages_use_publication_time_and_earliest_copy(sources):
         [
             _post(
                 "8",
-                "2026-05-08T23:59:59Z",
+                "2026-05-09T03:59:59Z",
                 "Buy &amp; hold",
                 "Bearish",
                 likes=1234,
                 reshared_message=_post(100, "2026-05-08T10:00:00Z", "nested reshare"),
             ),
             _post(7, "2026-05-09T01:00:00+02:00", "same text"),
-            _post(6, "2026-05-08T00:00:00Z", "same text"),
-            _post(5, "2026-05-07T23:59:59Z", "before start"),
+            _post(6, "2026-05-08T04:00:00Z", "same text"),
+            _post(5, "2026-05-08T03:59:59Z", "before start"),
         ],
         page=2,
         request="8",
@@ -119,7 +120,7 @@ def test_historical_pages_use_publication_time_and_earliest_copy(sources):
     assert (
         "Bullish: 0 (0%) · Bearish: 1 (33%) · Unlabeled: 2 · Total: 3 most-recent messages" in block
     )
-    assert "[2026-05-08T23:59:59Z · @sample · Bearish] Buy & hold" in block
+    assert "[2026-05-08T23:59:59-04:00 · @sample · Bearish] Buy & hold" in block
     assert all(text not in block for text in ("later edit", "nested reshare", "1234", "1000"))
     prompt = _build_system_message(
         ticker="AAPL",
@@ -127,7 +128,6 @@ def test_historical_pages_use_publication_time_and_earliest_copy(sources):
         end_date="2026-05-08",
         stocktwits_block=block,
         news_block="headlines",
-        reddit_block="posts",
     )
     assert f"<start_of_stocktwits>\n{block}\n<end_of_stocktwits>" in prompt
 
@@ -138,10 +138,10 @@ def test_historical_reconstructs_one_page_before_screening_and_display_limit(sou
         _post(ident, "2026-05-08T23:59:59Z", f"post {ident}")
         for ident in range(34, 0, -1)
     ]
-    _page(root, [_post(35, "2026-05-09T00:00:00Z", "after cutoff"), *posts[:29]], following=6)
+    _page(root, [_post(35, "2026-05-09T04:00:00Z", "after cutoff"), *posts[:29]], following=6)
     _page(
         root,
-        [*posts[29:], _post(0, "2026-05-07T23:59:59Z", "before start")],
+        [*posts[29:], _post(0, "2026-05-08T03:59:59Z", "before start")],
         page=2,
         request=6,
     )
@@ -217,8 +217,8 @@ def test_mixed_deduplicates_sorts_and_screens_before_limiting(sources):
             _post(7, "2026-05-10T15:00:00Z", "off topic", "Bullish"),
             _post(6, "2026-05-10T10:00:00Z", "simultaneous"),
             _post("4", "2026-05-10T10:00:00Z", "duplicate version", "Bullish"),
-            _post(8, "2026-05-11T00:00:00Z", "after window"),
-            _post(1, "2026-05-08T23:59:59Z", "before window"),
+            _post(8, "2026-05-11T04:00:00Z", "after window"),
+            _post(1, "2026-05-09T03:59:59Z", "before window"),
         ]
     )
     screen = Mock(return_value=([False, True, True, True], "Screened by Jev: 3 of 4 posts"))
@@ -281,6 +281,7 @@ def test_bad_pages_and_timestamps_preserve_valid_data(sources, caplog):
     fetch = stocktwits.fetch_stocktwits_messages
     args = {"start_date": "2026-05-08", "end_date": "2026-05-08"}
     bad = fetch("AAPL", **args)
+    revision = p.parent.stat().st_mtime_ns
     assert "unavailable" in bad and "malformed or unreadable" in bad
     _page(
         root,
@@ -293,6 +294,8 @@ def test_bad_pages_and_timestamps_preserve_valid_data(sources, caplog):
         page=2,
         request=9,
     )
+    if p.parent.stat().st_mtime_ns == revision:
+        os.utime(p.parent, ns=(revision, revision + 1_000_000))
     screen = Mock(return_value=([True], "screen note"))
     out = fetch("AAPL", **args, screen=screen)
     screen.assert_called_once_with(["valid"])
@@ -313,11 +316,14 @@ def test_cache_indexes_ticker_and_refreshes_after_atomic_replace(sources):
     assert "] cached" in fetch("btc-usd", **args)
     assert "] cached" in fetch("BTC.X", **args)
     assert stocktwits._read_archive.cache_info().hits == hits + 1
+    revision = path.parent.stat().st_mtime_ns
     replacement = path.with_suffix(".tmp")
     replacement.write_text(
         path.read_text(encoding="utf-8").replace("cached", "reloaded"), encoding="utf-8"
     )
     replacement.replace(path)
+    if path.parent.stat().st_mtime_ns == revision:
+        os.utime(path.parent, ns=(revision, revision + 1_000_000))
     assert "] reloaded" in fetch("BTC-USD", **args)
     live.assert_not_called()
 

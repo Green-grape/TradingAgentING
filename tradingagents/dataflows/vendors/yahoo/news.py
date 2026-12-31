@@ -7,7 +7,7 @@ import yfinance as yf
 from dateutil.relativedelta import relativedelta
 
 from tradingagents.dataflows.config import get_config
-from tradingagents.dataflows.date_window import coverage_gap, in_window
+from tradingagents.dataflows.date_window import NEW_YORK, coverage_gap, in_window, to_utc
 from tradingagents.dataflows.errors import VendorUnavailableError
 from tradingagents.dataflows.symbols import normalize_symbol
 from tradingagents.dataflows.vendors.yahoo.common import yf_retry
@@ -76,6 +76,9 @@ def _format_articles(articles: list[dict]) -> str:
     out = ""
     for data in articles:
         out += f"### {data['title']} (source: {data['publisher']})\n"
+        if data["pub_date"]:
+            published = to_utc(data["pub_date"]).astimezone(NEW_YORK)
+            out += f"Published (America/New_York): {published.isoformat()}\n"
         if data["summary"]:
             out += f"{data['summary']}\n"
         if data["link"]:

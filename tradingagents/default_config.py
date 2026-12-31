@@ -1,5 +1,7 @@
 import os
 
+from tradingagents.forecast import DEFAULT_FORECAST_HORIZON, GraphMode
+
 _TRADINGAGENTS_HOME = os.path.join(os.path.expanduser("~"), ".tradingagents")
 
 # Single source of truth for env-var → config-key overrides. To expose
@@ -132,6 +134,8 @@ def build_default_config() -> dict:
             # Checkpoint/resume: when True, LangGraph saves state after each node
             # so a crashed run can resume from the last successful step.
             "checkpoint_enabled": False,
+            "forecast_horizon": DEFAULT_FORECAST_HORIZON,
+            "mode": GraphMode.FULL.value,
             # Output language for analyst reports and final decision
             # Internal agent debate stays in English for reasoning quality
             "output_language": "English",

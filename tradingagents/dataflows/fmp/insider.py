@@ -2,12 +2,11 @@
 
 import json
 import os
-from datetime import date, timedelta
+from datetime import date, datetime
 
-import exchange_calendars
 import requests
 
-from tradingagents.dataflows.date_window import is_historical
+from tradingagents.dataflows.date_window import ny_date
 from tradingagents.dataflows.errors import VendorNotConfiguredError, VendorUnavailableError
 from tradingagents.dataflows.net import get_scrubbed
 
@@ -44,29 +43,24 @@ def _fetch_page(symbol: str, page: int, api_key: str) -> list[dict]:
 
 def _filing_date(row: dict) -> date | None:
     try:
-        return date.fromisoformat(row.get("filingDate"))
+        value = row.get("filingDate")
+        if len(value) == 10:
+            return date.fromisoformat(value)
+        stamp = datetime.fromisoformat(value)
+        # FMP does not specify the timezone of naive filing timestamps.
+        return ny_date(stamp) if stamp.tzinfo else stamp.date()
     except (TypeError, ValueError):
         return None
 
 
 def get_insider_transactions(symbol: str, as_of_date: str | None = None) -> str:
-    """Return recent US insider filings; historical runs use the next NYSE session."""
+    """Return recent US insider filings public by the inclusive New York date."""
     api_key = os.getenv("FMP_API_KEY", "").strip()
     if not api_key:
         raise VendorNotConfiguredError("FMP_API_KEY is missing")
 
     symbol = symbol.strip().upper()
-    cutoff = None
-    if is_historical(as_of_date):
-        analysis_date = date.fromisoformat(as_of_date)
-        calendar = exchange_calendars.get_calendar(
-            "XNYS",
-            start=(analysis_date - timedelta(days=14)).isoformat(),
-            end=(analysis_date + timedelta(days=14)).isoformat(),
-        )
-        # A filing is usable once a regular session strictly after it has started.
-        # On a weekend or holiday, that is equivalent to cutting at the last open session.
-        cutoff = calendar.date_to_session(as_of_date, direction="previous").date()
+    cutoff = date.fromisoformat(as_of_date) if as_of_date else None
 
     eligible = []
     previous_rows = None
@@ -76,7 +70,7 @@ def get_insider_transactions(symbol: str, as_of_date: str | None = None) -> str:
             raise VendorUnavailableError("FMP insider search repeated a page")
         for row in rows:
             filed = _filing_date(row)
-            if filed is not None and (cutoff is None or filed < cutoff):
+            if filed is not None and (cutoff is None or filed <= cutoff):
                 eligible.append((filed, row))
         if len(eligible) >= _REPORT_LIMIT or len(rows) < _PAGE_SIZE:
             break
@@ -86,7 +80,7 @@ def get_insider_transactions(symbol: str, as_of_date: str | None = None) -> str:
 
     header = f"# FMP Insider Transactions for {symbol}\n"
     if cutoff is not None:
-        header += f"Analysis date: {as_of_date}. Includes filings before the {cutoff} US trading session.\n"
+        header += f"Information cutoff: {cutoff} inclusive (filing date; naive vendor timestamps have no verified timezone).\n"
     if not eligible:
         return header + "FMP returned no eligible dated filings."
 

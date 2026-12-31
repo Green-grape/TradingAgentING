@@ -16,6 +16,92 @@
   <a href="https://github.com/TauricResearch" target="_blank"><img alt="TradingAgents #1 Repository of the Day" src="https://trendshift.io/api/badge/repositories/16192" width="250" height="55"/></a>
 </div>
 
+## Quick Start
+
+### Install locally
+
+Use Python 3.11 or later. Run the commands below in a terminal on Linux, macOS, or WSL. After cloning, run the remaining steps from the repository root.
+
+```bash
+git clone https://github.com/Green-grape/TradingAgentING.git
+cd TradingAgentING
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+test -f .env || cp .env.example .env
+```
+
+### Configure `.env`
+
+Set these entries in the repository-root `.env` to match the current local setup. This profile uses OpenRouter for both model tiers, writes reports in Korean, and uses `SPY` as the benchmark.
+
+```dotenv
+TRADINGAGENTS_LLM_PROVIDER=openrouter
+TRADINGAGENTS_DEEP_THINK_LLM=openai/gpt-6-luna
+TRADINGAGENTS_QUICK_THINK_LLM=openai/gpt-6-luna
+TRADINGAGENTS_OUTPUT_LANGUAGE=Korean
+TRADINGAGENTS_MAX_DEBATE_ROUNDS=1
+TRADINGAGENTS_MAX_RISK_ROUNDS=1
+TRADINGAGENTS_MAX_TOOL_ROUNDS=20
+TRADINGAGENTS_BENCHMARK_TICKER=SPY
+
+TRADINGAGENTS_RESULTS_DIR=.tradingagent/results
+TRADINGAGENTS_CACHE_DIR=.tradingagent/cache
+TRADINGAGENTS_MEMORY_LOG_PATH=.tradingagent/memory
+TRADINGAGENTS_DATA_DIR=./data
+
+OPENROUTER_API_KEY=
+ALPHA_VANTAGE_API_KEY=
+FRED_API_KEY=
+FMP_API_KEY=
+TYPESAFE_API_KEY=
+TYPESAFE_DEFAULT_MODEL=jev-latest
+TYPESAFE_BASE_URL=https://openrouter.ai/api
+SEC_EDGAR_USER_AGENT=
+```
+
+Fill `OPENROUTER_API_KEY` with your OpenRouter key. The current data setup also uses Alpha Vantage for market data and news, FRED for macro indicators, and FMP for dated fundamentals and insider filings. For Jev screening through OpenRouter, use an OpenRouter key in `TYPESAFE_API_KEY`. For SEC requests, enter your own name and email in `SEC_EDGAR_USER_AGENT`, for example `"Your Name your@email.example"`. `.tradingagent/memory` is the memory log file. `TRADINGAGENTS_DATA_DIR` selects the Docker host volume location. [API setup](#required-apis)
+
+### Place the backtest data
+
+Download both files from the [Google Drive backtest data folder](https://drive.google.com/drive/folders/18D83graHf0HZP9R5BjKjxV2G6E9ZIt7I).
+
+| Drive file | Local path from the repository root | Used for |
+| --- | --- | --- |
+| `stocktwits_data.zip` | Extract into the root to create `stocktwits_data/<SYMBOL>/page_*.json`, for example `stocktwits_data/AAPL/page_00001.json`. | Historical sentiment when the `sentiment` analyst is selected. |
+| `gics_ggroup_top1_results.xlsx` | `backtest_ready/targets/gics_ggroup_top1_results.xlsx` | Ticker selection. Use the `Ticker` column on the `GGROUP Top1` sheet. |
+
+For example, if both files are in your Downloads folder, run
+
+```bash
+unzip "$HOME/Downloads/stocktwits_data.zip" -d .
+cp "$HOME/Downloads/gics_ggroup_top1_results.xlsx" backtest_ready/targets/
+```
+
+The ZIP already contains the top-level `stocktwits_data/` directory. For an archive stored outside the checkout, set `TRADINGAGENTS_STOCKTWITS_ARCHIVE_DIR` to the directory that contains the per-symbol folders. Select tickers from the spreadsheet and pass them to the CLI as ticker arguments.
+
+### Polymarket access from South Korea
+
+The News Analyst uses Polymarket as an optional, read-only source of prediction-market data. South Korean networks may block access to Polymarket. If the data API is unreachable from your Korean server, you may need a VPN such as Proton VPN on the machine running TradingAgents. The analysis can continue with its other sources when Polymarket data is unavailable. [South Korean access restrictions](https://www.koreatimes.co.kr/business/companies/20260819/korea-moves-to-block-polymarket-over-illegal-gambling)
+
+### Run an analysis or backtest
+
+Run a single Research Manager forecast and save the report.
+
+```bash
+tradingagents --ticker AAPL --date 2026-12-10 --mode research --forecast-horizon 5 \
+  --analysts market,sentiment,news,fundamentals --save --no-show
+```
+
+Run a single-stock weight backtest over one complete forecast window. The analysis date overlaps the archived AAPL posts.
+
+```bash
+tradingagents weight-backtest AAPL --start 2026-12-10 --end 2026-12-18 \
+  --mode research --every 5 --analysts market,sentiment,news
+```
+
+The analysis report goes under `.tradingagent/results/reports/`. Each weight backtest writes `trades.csv` and `summary.json` under `.tradingagent/results/weight_backtest/<run_id>/`. [Mode rules](#execution-modes) · [Backtest options](#evaluating-decisions-over-time)
+
 ## Latest: [Trading-R1](https://github.com/TauricResearch/Trading-R1) is now in early access
 
 After so many requests from the community, Trading-R1 has officially launched!
@@ -77,9 +163,9 @@ Our framework decomposes complex trading tasks into specialized roles.
 
 ### Analyst Team
 - Fundamentals Analyst: Evaluates company financials and performance metrics, identifying intrinsic values and potential red flags.
-- Sentiment Analyst: Aggregates news headlines, StockTwits, and Reddit chatter into a single sentiment read to gauge short-term market mood.
+- Sentiment Analyst: Compares company news and StockTwits to assess sentiment, confidence, and implications for the forecast window.
 - News Analyst: Monitors global news and macroeconomic indicators, interpreting the impact of events on market conditions.
-- Technical Analyst: Utilizes technical indicators (like MACD and RSI) to detect trading patterns and forecast price movements.
+- Market Analyst: Uses price, volume, and technical indicators such as MACD and RSI to evaluate trends, reversals, and volatility.
 
 The selected analysts work at the same time, each on its own tools, and the research debate starts once all of their reports are in.
 
@@ -103,20 +189,41 @@ The selected analysts work at the same time, each on its own tools, and the rese
 
 ### Risk Management and Portfolio Manager
 - Continuously evaluates portfolio risk by assessing market volatility, liquidity, and other risk factors. The risk management team evaluates and adjusts trading strategies, providing assessment reports to the Portfolio Manager for final decision.
-- The Portfolio Manager approves/rejects the transaction proposal. If approved, the order will be sent to the simulated exchange and executed.
+- The Portfolio Manager produces the final decision in `full` mode. The weight backtest uses that decision to simulate a rebalance.
 
 <p align="center">
   <img src="assets/risk.png" width="70%" style="display: inline-block; margin: 0 2%;">
 </p>
 
+### Execution modes
+
+Both modes run the selected analysts in parallel, followed by the Bull/Bear debate and the Research Manager. `--mode` controls where the graph ends. [Graph setup](tradingagents/graph/setup.py)
+
+| Mode | Execution after the Bull/Bear debate | Final output in a regular analysis |
+| --- | --- | --- |
+| `full` (default) | Research Manager → Trader → Aggressive, Conservative, and Neutral risk debate → Portfolio Manager | A five-level rating and, with structured output, a signed target weight from −1 (full short) to +1 (full long). |
+| `research` | Research Manager → end | A structured `ResearchForecast` with `probability_up`, `rationale`, and `uncertainty`. The graph derives the final rating and target weight from the probability. |
+
+In `research`, the rating is `Buy` above 0.5, `Sell` below 0.5, and `Hold` at 0.5. A valid structured forecast is required to finish the run. [Research Manager](tradingagents/agents/managers/research_manager.py)
+
+### Prompt rules
+
+The agents share one forecast objective in both modes. The target is a **strictly positive adjusted open-to-open return**. For stocks, entry is the first trading session after the analysis date and exit is `--forecast-horizon` trading sessions after entry. The default is five. Crypto forecast dates count calendar days in New York. [Forecast dates](tradingagents/forecast.py) · [Shared prompt](tradingagents/agents/context.py)
+
+- **Information cutoff.** News, filings, and other publication-dated evidence can include after-hours and non-trading days through the calendar day before entry, inclusive in `America/New_York`. For example, when a Friday analysis enters on Monday, Sunday news is eligible. Price and indicator queries end at the last eligible completed market session. A live run can only use information already available at runtime. [Tool date limits](tradingagents/agents/tools.py)
+- **Analyst reports.** The four analyst prompts ask for evidence and its implications for the forecast window. Trade ratings, orders, price targets, stops, and position sizes are reserved for the downstream decision stages. Market verifies exact values against a price snapshot. News and Fundamentals evaluate surprises, price reactions, and catalysts relevant to the forecast window. Sentiment uses prefetched company news and StockTwits and reports a sentiment score and confidence. [Market](tradingagents/agents/analysts/market_analyst.py) · [News](tradingagents/agents/analysts/news_analyst.py) · [Fundamentals](tradingagents/agents/analysts/fundamentals_analyst.py) · [Sentiment](tradingagents/agents/analysts/sentiment_analyst.py)
+- **Bull/Bear debate.** Bull tests for a positive return and Bear tests for a return of zero or less. Both use the analyst reports and debate history, assess what may already be priced in, and identify evidence that could weaken their hypothesis. [Bull prompt](tradingagents/agents/researchers/bull_researcher.py) · [Bear prompt](tradingagents/agents/researchers/bear_researcher.py)
+- **Research Manager forecast.** The manager checks the debate against the original analyst reports, weighs evidence by its relevance to the forecast window, and looks for shared sources to avoid double-counting. Its probability is independent of holdings and risk preferences. The prompt uses 0.5 for equal odds. With insufficient evidence, it uses a relevant base rate if supplied and otherwise falls back to 0.5 with an explanation. [Research Manager prompt](tradingagents/agents/managers/research_manager.py)
+- **Trade and risk decisions in `full`.** The Trader weighs the forecast and its uncertainty alongside price structure and current exposure. The risk debaters discuss the evidence and trade-offs over the same forecast window. The Portfolio Manager sets the final rating and exposure. [Trader prompt](tradingagents/agents/trader/trader.py) · [Risk prompts](tradingagents/agents/risk_mgmt) · [Portfolio Manager prompt](tradingagents/agents/managers/portfolio_manager.py)
+
 ## Installation and CLI
 
 ### Installation
 
-Clone TradingAgents:
+Clone the TradingAgentING fork.
 ```bash
-git clone https://github.com/TauricResearch/TradingAgents.git
-cd TradingAgents
+git clone https://github.com/Green-grape/TradingAgentING.git
+cd TradingAgentING
 ```
 
 TradingAgents needs Python 3.11 or later. Create a virtual environment in any of your favorite environment managers:
@@ -189,7 +296,7 @@ For local models, configure Ollama with `llm_provider: "ollama"`. The default en
 
 For any other OpenAI-compatible server (vLLM, LM Studio, llama.cpp, or a custom relay), use `llm_provider: "openai_compatible"` and set the endpoint via `backend_url` (or `TRADINGAGENTS_LLM_BACKEND_URL`), e.g. `http://localhost:8000/v1` for vLLM or `http://localhost:1234/v1` for LM Studio. The model is whatever your server serves. No key is needed for local servers; set `OPENAI_COMPATIBLE_API_KEY` when the endpoint requires one.
 
-With `TYPESAFE_API_KEY` set, the Sentiment Analyst screens StockTwits and Reddit posts with TypeSafe's Jev before reading them. Posts that are not about the company are dropped, and each source opens with a count of the remaining posts by stance: bullish, bearish, neutral, or unclear. Without the key, posts pass through unscreened. `jev-latest` moves with new releases; set `TYPESAFE_DEFAULT_MODEL` to a versioned ID such as `jev-1.13.0` to hold it fixed across runs. To reach Jev through OpenRouter, put an OpenRouter key in `TYPESAFE_API_KEY` and set `TYPESAFE_BASE_URL=https://openrouter.ai/api`.
+With `TYPESAFE_API_KEY` set, TypeSafe's Jev screens StockTwits posts for relevance to the company and labels their stance as bullish, bearish, neutral, or unclear. Without the key, posts pass through unscreened. `jev-latest` moves with new releases. Set `TYPESAFE_DEFAULT_MODEL` to a versioned ID such as `jev-1.13.0` to hold it fixed across runs. To reach Jev through OpenRouter, put an OpenRouter key in `TYPESAFE_API_KEY` and set `TYPESAFE_BASE_URL=https://openrouter.ai/api`.
 
 Alternatively, copy `.env.example` to `.env` and fill in your keys:
 ```bash
@@ -212,6 +319,12 @@ export TRADINGAGENTS_OUTPUT_LANGUAGE=English TRADINGAGENTS_MAX_DEBATE_ROUNDS=1 T
 tradingagents --ticker NVDA --date 2026-09-23 --analysts market,news,fundamentals --save --no-show
 ```
 Each flag skips only its own question. Run without a terminal, a missing answer stops the run before it starts and names the flag or variable to set.
+
+To run through the Research Manager and forecast over five trading sessions, use
+
+```bash
+tradingagents --ticker NVDA --date 2026-09-23 --mode research --forecast-horizon 5 --analysts market,sentiment,news,fundamentals --save --no-show
+```
 
 At start-up the interactive CLI mentions a newer release and notices from Tauric Research. It checks at most once a day, in the background, and sends nothing about your runs; set `TRADINGAGENTS_NO_UPDATE_CHECK=1` to turn it off. Runs without a terminal never check.
 
@@ -291,11 +404,13 @@ config["deep_think_llm"] = "claude-opus-5-5"
 
 A tier on its own provider uses that provider's key and default endpoint; set `quick_think_backend_url` or `deep_think_backend_url` for a local or relay endpoint. The `TRADINGAGENTS_DEEP_THINK_PROVIDER` and `TRADINGAGENTS_QUICK_THINK_PROVIDER` variables set them for the CLI, together with the tier's model variable.
 
+Set `config["mode"] = "research"` and `config["forecast_horizon"] = 5` before constructing the graph to reproduce the research CLI example in Python. After `propagate()`, the state includes `final_probability_up`, `final_target_weight`, and the resolved forecast dates.
+
 See `tradingagents/default_config.py` for all configuration options.
 
 ### Fundamentals as filed
 
-`get_fundamentals` defaults to `sec_fmp` for SEC 10-K and 10-Q filers. It uses the start of the requested date in New York as an exclusive cutoff. EdgarTools supplies the company identity and filed financials. With `FMP_API_KEY`, FMP adds dated prices, market caps, dividends, analyst grades from completed months, and published target updates. A subscription with TipRanks point-in-time access can also supply the consensus target. Each JSON result includes `Sources`, `Calculations`, `MissingFields`, and `MarketDataStatus`. Company profile, share float, and earnings forecasts without verified historical vintages are omitted.
+`get_fundamentals` defaults to `sec_fmp` for SEC 10-K and 10-Q filers. It includes filings through the requested date in New York. EdgarTools supplies the company identity and filed financials. With `FMP_API_KEY`, FMP adds dated prices, market caps, dividends, analyst grades from completed months, and published target updates. A subscription with TipRanks point-in-time access can also supply the consensus target. Each JSON result includes `Sources`, `Calculations`, `MissingFields`, and `MarketDataStatus`. Company profile, share float, and earnings forecasts without verified historical vintages are omitted.
 
 Set `tool_vendors["get_fundamentals"]` to `"sec_edgar"` for a filings-only overview or select `"alpha_vantage"` or `"yfinance"` for their vendor-specific overview. The detailed field mapping and comparison are in [SEC and FMP overview verification](test_codes/sec_fmp_overview_comparison.md).
 
@@ -305,7 +420,7 @@ US company statements come from SEC EDGAR, which records the date every figure w
 
 Other companies' statements come from Yahoo Finance, which dates a statement by the period it covers rather than by when it was published. A run dated today reads them; a run dated in the past is told they are withheld, since Yahoo cannot say which figures were public by then.
 
-Insider trades are dated by when they happened, not when they were filed, so a run dated in the past is told they are withheld as well.
+With `FMP_API_KEY`, historical insider transactions can use filings dated on or before the information cutoff. The fallback vendors withhold historical records when the public filing date is unavailable.
 
 SEC asks callers to identify themselves and refuses requests that carry no contact address, so a default one is sent. Set your own so SEC can reach you rather than the project:
 
@@ -340,7 +455,9 @@ TradingAgents persists two kinds of state across runs.
 
 ### Memory log
 
-The memory log is always on. Each completed run appends its decision to `~/.tradingagents/memory/trading_memory.md`. While the analysts of a later run work, TradingAgents settles every logged decision whose holding period has passed: it fetches the realised return (raw, and alpha against the instrument's regional benchmark) and generates a one-paragraph reflection. The Portfolio Manager then reads the most recent decisions for the same ticker plus recent lessons from other tickers, so each analysis carries forward what worked and what didn't. If settling fails, the run goes on and its report says so.
+Regular `full` runs append their decisions to `~/.tradingagents/memory/trading_memory.md`. While the analysts of a later run work, TradingAgents settles logged decisions whose holding period has passed, measures realized return and benchmark-relative alpha, and generates a reflection. The Portfolio Manager reads recent same-ticker decisions and lessons from other tickers. If settlement fails, the run continues and reports the failure.
+
+`research` runs save their run state independently of the decision memory log. A `full` weight backtest records decisions in its own run directory and excludes past decisions from its prompts.
 
 Override the path with `TRADINGAGENTS_MEMORY_LOG_PATH`.
 
@@ -367,30 +484,39 @@ _, decision = ta.propagate("NVDA", "2026-09-01")
 ## Evaluating decisions over time
 
 For a single-stock portfolio with an agent-selected signed target
-weight, use `tradingagents weight-backtest AAPL --start 2026-01-03 --end 2026-12-09 --cash 10000`.
-The portfolio starts in cash. The agent analyzes at the first available close and
-at the last session of each completed week. Each decision sets a long, flat, or
-short target in one rebalance at the next session's open.
+weight, use `tradingagents weight-backtest AAPL --start 2026-01-03 --end 2026-12-09 --cash 10000 --every 5 --mode full`.
+The portfolio starts in cash. `--every` sets both the rebalance interval and the
+forecast horizon in trading sessions, with a default of five. Analysis starts
+with the first available session's closing prices and uses public information
+through the pre-entry cutoff. Each decision sets a long, flat, or short target
+at the next session's adjusted open. The position is valued at the adjusted
+open `--every` trading sessions after entry.
+The last complete forecast window determines the final valuation date.
 The simulation uses adjusted prices and fractional shares, with no transaction
-or short borrowing costs. Its CSV records each decision and trade. It makes LLM
+or short borrowing costs. `trades.csv` records decisions, fills, and realized
+open-to-open returns. `summary.json` includes the portfolio return, the benchmark
+return on matching entry and exit dates, and runtime. The simulation makes LLM
 and market-data requests and requires a provider that supports structured output. Historical news and
-other inputs may be incomplete; results are not necessarily repeatable.
+other inputs may be incomplete.
 
-Add `--probability-sizing` to forecast the probability of a positive adjusted
-open-to-open return over five trading sessions, starting at the next open.
-The CSV records `probability_up` and the signed target weight
+| Weight backtest options | Source of the target weight |
+| --- | --- |
+| `--mode full` (default) | The Portfolio Manager chooses a signed weight for a single rebalance at the next open. |
+| `--mode full --probability-sizing` | The Portfolio Manager returns `probability_up`. The simulator converts it to a signed weight. |
+| `--mode research` | The Research Manager returns `probability_up`, and the graph converts it to a signed weight. Adding `--probability-sizing` uses the same forecast and conversion. |
+
+Probability-based runs record `probability_up` and the signed target weight
 `2 * Phi((p - 0.5) / sqrt(p * (1 - p))) - 1`, where Phi is the standard normal
 CDF. A forecast of 0.5 sets a flat target. The endpoint probabilities 0 and 1
-map to full short and full long exposure, respectively. The forecast horizon is
-fixed even when holidays or the initial decision change the rebalancing interval.
+map to full short and full long exposure, respectively.
 
-One run gives one decision, which cannot tell you whether the system decides well. `run_backtest` runs the same pipeline over a grid of tickers and dates, writes to a memory log of its own, and scores the decisions whose holding window has since traded.
+Use `run_backtest` to score full-mode decisions across a grid of tickers and dates.
 
 ```python
 from tradingagents.backtest import iter_grid, run_backtest, summarize
 
 dates = iter_grid("2026-06-01", "2026-08-01", every_n_days=7)
-result = run_backtest(["NVDA", "AAPL"], dates, config, selected_analysts=["market", "news"])
+result = run_backtest(["NVDA", "AAPL"], dates, config | {"mode": "full"}, selected_analysts=["market", "news"])
 print(summarize(result).render())
 ```
 
@@ -400,7 +526,7 @@ From the CLI:
 tradingagents backtest NVDA,AAPL --start 2026-06-01 --end 2026-08-01 --every 7
 ```
 
-Each cell is scored on realized alpha against the instrument's regional benchmark, grouped by rating. A decision is entered at the first close after its date, because a run reads news published after that day's close. Your own memory log is never written to, and re-running the same grid with `run_id=result.run_id` skips the cells that already ran, so an interrupted sweep continues where it stopped.
+The grid evaluator writes to its own memory log and scores each cell on realized alpha against the instrument's regional benchmark, grouped by rating. Its settlement window starts at the first close after the analysis date. Re-running with `run_id=result.run_id` skips completed cells.
 
 ## Reproducibility
 
@@ -408,7 +534,7 @@ TradingAgents is LLM-driven, so two runs of the same ticker and date can differ.
 
 Language model sampling is non-deterministic. Even at a fixed temperature, providers do not guarantee byte-identical output across calls, and reasoning models (the default GPT-6 family, and any thinking-mode model) vary the most because their internal reasoning is itself sampled.
 
-Live data moves. Recent news and Reddit feeds can return different inputs on repeated runs for the same date. Historical StockTwits runs use saved messages as described below.
+Live data moves. Recent news and StockTwits feeds can return different inputs on repeated runs for the same date. Historical StockTwits runs use saved messages as described below.
 
 To reduce variation you can lower the sampling temperature. Set `temperature` in your config (or `TRADINGAGENTS_TEMPERATURE` in `.env`); lower values make models that honor it more repeatable. The current curated models are reasoning-first and largely ignore temperature, so for tighter reproducibility name a non-reasoning model in your config, or in `TRADINGAGENTS_DEEP_THINK_LLM` and `TRADINGAGENTS_QUICK_THINK_LLM`. Any model ID your provider serves is accepted, whether or not the picker lists it.
 
@@ -424,36 +550,9 @@ What does not vary anymore: the analyzed company identity is resolved determinis
 
 ### Restore local backtest data after cloning
 
-Install the project from the new checkout using the [setup instructions](#installation).
-From the repository root, create a local configuration with `cp .env.example .env`.
-Fill in the credentials and provider settings for your run in `.env`.
+Follow the [Quick Start](#quick-start) to install the project and set up the Drive data. To reproduce an earlier run, restore the exact StockTwits snapshot and ticker list used for that run. If it used a Sharadar TICKERS snapshot, restore its JSON and set `SHARADAR_TICKERS_ARCHIVE=/absolute/path/to/sharadar-tickers.json` in `.env`. Store any additional Capital IQ spreadsheets or WRDS extracts in a local directory such as `data/` or in a private backup.
 
-1. Restore the StockTwits snapshot from your backup to `stocktwits_data/` at the
-   repository root. Keep the original layout, such as
-   `stocktwits_data/AAPL/page_00001.json`. If the archive is stored elsewhere,
-   set `TRADINGAGENTS_STOCKTWITS_ARCHIVE_DIR=/absolute/path/to/stocktwits_data` in
-   `.env`. Historical StockTwits requests use this archive exclusively and
-   report missing coverage if the relevant pages are unavailable.
-2. If the run used a Sharadar TICKERS snapshot, restore the same JSON file and
-   set `SHARADAR_TICKERS_ARCHIVE=/absolute/path/to/sharadar-tickers.json` in
-   `.env`. Keep Capital IQ spreadsheets and WRDS extracts used for universe
-   selection in a local directory such as `data/` or in a private backup.
-   Pass the saved ticker list as a comma-separated CLI argument when rerunning
-   the grid.
-3. Set the paths below in `.env` to keep run output and cache in the checkout.
-   Run the CLI from the repository root when using these relative paths.
-   With these settings unset, the CLI uses `~/.tradingagents/`.
-
-   ```dotenv
-   TRADINGAGENTS_RESULTS_DIR=.tradingagent/results
-   TRADINGAGENTS_CACHE_DIR=.tradingagent/cache
-   TRADINGAGENTS_MEMORY_LOG_PATH=.tradingagent/memory
-   ```
-
-   Grid runs write to `<results_dir>/backtest/<run_id>/`. To continue a saved
-   grid, restore that directory, including `trading_memory.md`, and repeat the
-   original command with `--run-id <run_id>`. Weight runs write their reports,
-   memory, and `trades.csv` to `<results_dir>/weight_backtest/<run_id>/`.
+Grid runs write to `<results_dir>/backtest/<run_id>/`. To continue a saved grid, restore that directory, including `trading_memory.md`, and repeat the original command with `--run-id <run_id>`.
 
 Keep the raw archives and run directories in a private backup. Save the commit
 ID, run command, and input snapshot version or checksum alongside any results
@@ -461,13 +560,13 @@ you want to reproduce.
 
 ### StockTwits history
 
-StockTwits windows with an end date before today UTC read only the local archive. To approximate a single live response for pipeline testing, they select up to 30 posts published by the requested end date, then apply the date filter and optional screening. Older posts do not replace filtered or rejected posts. Historical coverage describes the observed archive interval. Undated requests use the live symbol stream. A current window with a start before today also checks for saved messages, then combines any overlapping archive data with one live response. The live response's actual message range determines how far back it reaches. Archive data remains usable if the live request fails.
+StockTwits windows with an end date before today in New York read only the local archive. To approximate a single live response for pipeline testing, they select up to 30 posts published by the requested end date, then apply the date filter and optional screening. Older posts do not replace filtered or rejected posts. Historical coverage describes the observed archive interval. Undated requests use the live symbol stream. A current window with a start before today also checks for saved messages, then combines any overlapping archive data with one live response. The live response's actual message range determines how far back it reaches. Archive data remains usable if the live request fails.
 
 The archive defaults to `stocktwits_data/<StockTwits symbol>/page_*.json` next to the repository's `tradingagents` package. Set `stocktwits_archive_dir` in the run configuration or `TRADINGAGENTS_STOCKTWITS_ARCHIVE_DIR` in the environment to use a different directory. Relative paths resolve from the project root. The collector caches up to four symbol indexes per process. Added and atomically replaced pages refresh the index on the next read. Restart the process after editing existing pages in place.
 
 Coverage describes the saved stream. Consecutive page numbers and matching request and response cursors must connect pages before their date ranges can be treated as continuous. The first page's collection time bounds the newest observed period. Even when the last page reports no more results, the provider's retention horizon may be unknown. Missing or incomplete coverage is reported explicitly.
 
-The backtest interface accepts calendar dates and includes each date through the end of the UTC day. Intraday decisions require an earlier date or a separate timestamp-aware input. Publication times determine which posts qualify, and duplicates use the earliest available archived copy. The collector uses the message body, username and user sentiment tag. Retrospective archives can contain edits or omit deleted and selectively retained posts, which limits point-in-time reconstruction.
+StockTwits date windows include both endpoints in `America/New_York`. Publication times determine which posts qualify, and duplicates use the earliest available archived copy. The collector uses the message body, username and user sentiment tag. Retrospective archives can contain edits or omit deleted and selectively retained posts, which limits point-in-time reconstruction.
 
 Backtest results are not guaranteed to match any published figure. Returns depend on the model, the temperature, the date range, data quality, and the sampling above. Treat the framework as a research scaffold for studying multi-agent analysis, not as a strategy with a fixed, replicable return.
 

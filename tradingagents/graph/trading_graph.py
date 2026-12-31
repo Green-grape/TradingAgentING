@@ -14,6 +14,7 @@ from tradingagents.dataflows.config import run_config, run_config_context, set_c
 from tradingagents.dataflows.date_window import get_current_date, is_historical
 from tradingagents.dataflows.symbols import safe_ticker_component
 from tradingagents.default_config import DEFAULT_CONFIG
+from tradingagents.forecast import DEFAULT_FORECAST_HORIZON, ForecastDates, GraphMode, validate_forecast_horizon
 from tradingagents.llm_clients import create_tier_client, tier_provider
 from tradingagents.memory import TradingMemoryLog, settlement
 from tradingagents.memory.reflection import Reflector
@@ -67,8 +68,10 @@ class TradingAgentsGraph:
             callbacks: Optional list of callback handlers (e.g., for tracking LLM/tool stats)
         """
         self.debug = debug
-        self.config = config or DEFAULT_CONFIG
+        self.config = dict(config or DEFAULT_CONFIG)
         self.callbacks = callbacks or []
+        self.config["mode"] = self.mode.value
+        self.config["forecast_horizon"] = self.forecast_horizon
 
         set_config(self.config)
 
@@ -100,6 +103,7 @@ class TradingAgentsGraph:
             max_tool_rounds,
             weight_backtest=self.config.get("weight_backtest", False),
             probability_sizing=self.config.get("probability_sizing", False),
+            mode=self.mode,
         )
 
         self.propagator = Propagator(
@@ -111,10 +115,23 @@ class TradingAgentsGraph:
         self.selected_analysts = tuple(selected_analysts)
 
         # Set up the graph: keep the workflow for recompilation with a checkpointer.
-        self.workflow = self.graph_setup.setup_graph(selected_analysts, memory_node=self._memory_step)
+        # Weight backtests compare the forecast paths on the same evidence.
+        # The live memory step scores past decisions on a separate close-to-close window.
+        use_memory = self.mode is GraphMode.FULL and not self.config.get("weight_backtest")
+        self.workflow = self.graph_setup.setup_graph(
+            self.selected_analysts, memory_node=self._memory_step if use_memory else None,
+        )
         self.graph = self.workflow.compile()
         self._checkpointer_ctx = None
         self._resuming = False
+
+    @property
+    def mode(self) -> GraphMode:
+        return GraphMode(self.config.get("mode", GraphMode.FULL))
+
+    @property
+    def forecast_horizon(self) -> int:
+        return validate_forecast_horizon(self.config.get("forecast_horizon", DEFAULT_FORECAST_HORIZON))
 
     def resolve_instrument_context(self, ticker: str, asset_type: str = "stock",
                                    trade_date: str | None = None) -> str:
@@ -156,6 +173,8 @@ class TradingAgentsGraph:
             f"debate={self.config['max_debate_rounds']}",
             f"risk={self.config['max_risk_discuss_rounds']}",
             f"asset={asset_type}",
+            f"mode={self.mode.value}",
+            f"forecast_horizon={self.forecast_horizon}",
             # None, an empty book and a changed book are three different runs.
             f"portfolio={portfolio.fingerprint() if portfolio is not None else 'none'}",
             # The layout itself: a checkpoint saved when analysts ran one after
@@ -164,10 +183,12 @@ class TradingAgentsGraph:
             "analysts=parallel",
             "memory=parallel",
             "sec_earnings=shared",
+            "information_cutoff=pre_entry_ny_v1",
             f"settings={digest}",
         ])
 
-    def propagate(self, company_name, trade_date, asset_type: str = "stock", portfolio=None):
+    def propagate(self, company_name, trade_date, asset_type: str = "stock", portfolio=None,
+                  *, forecast_dates: ForecastDates | None = None):
         """Run the trading agents graph for a company on a specific date.
 
         ``asset_type`` selects between the stock pipeline (default) and the
@@ -189,7 +210,7 @@ class TradingAgentsGraph:
                 self.checkpoint_scope(company_name, trade_date, asset_type, portfolio) as thread_id_value:
             return self._run_graph(
                 company_name, trade_date, asset_type=asset_type,
-                checkpoint_thread_id=thread_id_value, portfolio=portfolio,
+                checkpoint_thread_id=thread_id_value, portfolio=portfolio, forecast_dates=forecast_dates,
             )
 
     def begin_checkpoint(self, company_name, trade_date, asset_type: str = "stock", portfolio=None) -> str | None:
@@ -270,6 +291,8 @@ class TradingAgentsGraph:
             "quick_think_provider": tier_provider(cfg, "quick") if cfg.get("llm_provider") else None,
             "quick_think_llm": cfg.get("quick_think_llm"),
             "analysts": list(self.selected_analysts),
+            "mode": self.mode.value,
+            "forecast_horizon": self.forecast_horizon,
             "max_debate_rounds": cfg.get("max_debate_rounds"),
             "max_risk_discuss_rounds": cfg.get("max_risk_discuss_rounds"),
             "output_language": cfg.get("output_language"),
@@ -293,7 +316,8 @@ class TradingAgentsGraph:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         return Path(self.config["results_dir"]) / "reports" / f"{safe_ticker_component(ticker)}_{stamp}"
 
-    def create_run_state(self, company_name, trade_date, asset_type: str = "stock", portfolio=None):
+    def create_run_state(self, company_name, trade_date, asset_type: str = "stock", portfolio=None,
+                         *, forecast_dates: ForecastDates | None = None):
         """Build a run's initial state; propagate() and the CLI both start here.
 
         Injects the resolved instrument identity for every agent (#814). The
@@ -307,6 +331,9 @@ class TradingAgentsGraph:
             asset_type=asset_type,
             instrument_context=self.resolve_instrument_context(company_name, asset_type, trade_date),
             portfolio_context=portfolio.render(company_name) if portfolio is not None else "",
+            forecast_horizon=self.forecast_horizon,
+            mode=self.mode,
+            forecast_dates=forecast_dates,
         )
 
     def _memory_step(self, state):
@@ -363,6 +390,8 @@ class TradingAgentsGraph:
         """Record a finished run: its state log, and its decision in the memory log
         for reflection on the next same-ticker run. propagate() and the CLI both end here."""
         self._log_state(trade_date, final_state)
+        if self.mode is GraphMode.RESEARCH:
+            return
         decision = final_state.get("final_trade_decision")
         if not decision:
             logger.warning("No final decision for %s on %s; nothing added to the memory log",
@@ -374,9 +403,12 @@ class TradingAgentsGraph:
         )
 
     def _run_graph(self, company_name, trade_date, asset_type: str = "stock",
-                   checkpoint_thread_id: str | None = None, portfolio=None):
+                   checkpoint_thread_id: str | None = None, portfolio=None,
+                   forecast_dates: ForecastDates | None = None):
         """Execute the graph and write the resulting state to disk and memory log."""
-        init_agent_state = self.create_run_state(company_name, trade_date, asset_type, portfolio)
+        init_agent_state = self.create_run_state(
+            company_name, trade_date, asset_type, portfolio, forecast_dates=forecast_dates
+        )
         args = self.propagator.get_graph_args()
 
         # Inject the checkpoint thread_id (from checkpoint_scope) so the same
@@ -443,6 +475,11 @@ class TradingAgentsGraph:
         entry = {
             "company_of_interest": final_state["company_of_interest"],
             "trade_date": final_state["trade_date"],
+            **{key: final_state[key] for key in (
+                "entry_date", "information_cutoff_date", "exit_date", "market_data_end_date",
+            ) if key in final_state},
+            "mode": self.mode.value,
+            "forecast_horizon": final_state.get("forecast_horizon", self.forecast_horizon),
             "market_report": final_state["market_report"],
             "sentiment_report": final_state["sentiment_report"],
             "news_report": final_state["news_report"],
@@ -455,7 +492,7 @@ class TradingAgentsGraph:
                     "current_response"
                 ],
             },
-            "trader_investment_plan": final_state["trader_investment_plan"],
+            "trader_investment_plan": final_state.get("trader_investment_plan", ""),
             "risk_debate_state": {
                 "aggressive_history": final_state["risk_debate_state"]["aggressive_history"],
                 "conservative_history": final_state["risk_debate_state"]["conservative_history"],

@@ -175,7 +175,7 @@ def _as_of(facts: dict, tags: tuple[str, ...], as_of_date: str, spans: tuple[tup
             for fact in unit_values:
                 index = _span_index(fact, spans)
                 key = (fact["end"], index)
-                if fact["filed"] > as_of_date or index is None or key in values:
+                if not fact["end"] <= fact["filed"] <= as_of_date or index is None or key in values:
                     continue
                 if not forms or fact.get("form", "").startswith(forms):
                     covered.add(key)

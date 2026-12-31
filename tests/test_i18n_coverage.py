@@ -53,7 +53,9 @@ class TestLanguageInstruction:
         from tradingagents.dataflows.config import set_config
         set_config({"output_language": "中文"})
         out = get_language_instruction()
-        assert "**Rating**:" in out and "FINAL TRANSACTION PROPOSAL" in out
+        assert "Rating" not in out and "TRANSACTION" not in out
+        decision = get_language_instruction(decision_labels="the Rating")
+        assert "Rating" in decision and "English" in decision
 
 
 @pytest.mark.unit
@@ -62,7 +64,7 @@ def test_report_agent_applies_language_instruction(rel):
     path = _AGENTS_DIR / rel
     assert path.exists(), f"missing agent module: {rel}"
     src = path.read_text(encoding="utf-8")
-    assert "get_language_instruction()" in src, (
+    assert "get_language_instruction(" in src, (
         f"{rel} does not apply get_language_instruction(); its output would "
         f"ignore the configured output_language (#740/#801)."
     )

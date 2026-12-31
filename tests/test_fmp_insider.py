@@ -9,9 +9,9 @@ from tradingagents.dataflows.fmp import insider
 @pytest.mark.unit
 @pytest.mark.parametrize(
     ("analysis_date", "includes_thursday"),
-    [("2025-07-04", False), ("2025-07-05", False), ("2025-07-07", True)],
+    [("2025-07-02", False), ("2025-07-03", True), ("2025-07-05", True)],
 )
-def test_default_route_paginates_and_waits_until_the_next_us_session(
+def test_default_route_paginates_and_uses_inclusive_filing_date(
     monkeypatch, analysis_date, includes_thursday
 ):
     monkeypatch.setenv("FMP_API_KEY", "test-key")

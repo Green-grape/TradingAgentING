@@ -207,7 +207,8 @@ class TestCheckpointSignature(unittest.TestCase):
                            ("data_vendors", {"core_stock_apis": "alpha_vantage"}),
                            ("tool_vendors", {"get_news": "alpha_vantage"}),
                            ("backend_url", "http://other-endpoint/v1"), ("max_tool_rounds", 30),
-                           ("temperature", 0.2), ("openai_reasoning_effort", "high")):
+                           ("temperature", 0.2), ("openai_reasoning_effort", "high"),
+                           ("mode", "research"), ("forecast_horizon", 3)):
             g.config = {**base_config, key: value}
             self.assertNotEqual(base, g._run_signature("stock"), key)
         # Where a run keeps its files, and how it retries, do not change what it writes.

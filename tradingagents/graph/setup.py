@@ -22,7 +22,9 @@ from tradingagents.agents import (
 )
 from tradingagents.agents.analysts.turn import WRAP_UP
 from tradingagents.agents.state import AgentState
+from tradingagents.dataflows.date_window import available_information_date
 from tradingagents.dataflows.vendors.sec_earnings import get_sec_earnings
+from tradingagents.forecast import GraphMode
 
 from .analyst_execution import build_analyst_execution_plan
 from .conditional_logic import ConditionalLogic
@@ -115,6 +117,7 @@ class GraphSetup:
         *,
         weight_backtest: bool = False,
         probability_sizing: bool = False,
+        mode: GraphMode = GraphMode.FULL,
     ):
         """Initialize with required components."""
         self.quick_thinking_llm = quick_thinking_llm
@@ -123,6 +126,7 @@ class GraphSetup:
         self.max_tool_rounds = max_tool_rounds
         self.weight_backtest = weight_backtest
         self.probability_sizing = probability_sizing
+        self.mode = GraphMode(mode)
 
     def setup_graph(
         self,
@@ -153,17 +157,6 @@ class GraphSetup:
 
         bull_researcher_node = create_bull_researcher(self.quick_thinking_llm)
         bear_researcher_node = create_bear_researcher(self.quick_thinking_llm)
-        research_manager_node = create_research_manager(self.deep_thinking_llm)
-        trader_node = create_trader(self.quick_thinking_llm)
-
-        aggressive_analyst = create_aggressive_debator(self.quick_thinking_llm)
-        neutral_analyst = create_neutral_debator(self.quick_thinking_llm)
-        conservative_analyst = create_conservative_debator(self.quick_thinking_llm)
-        portfolio_manager_node = create_portfolio_manager(
-            self.deep_thinking_llm, weight_backtest=self.weight_backtest,
-            probability_sizing=self.probability_sizing,
-        )
-
         workflow = StateGraph(AgentState)
 
         for spec in plan.specs:
@@ -176,12 +169,6 @@ class GraphSetup:
 
         workflow.add_node("Bull Researcher", bull_researcher_node)
         workflow.add_node("Bear Researcher", bear_researcher_node)
-        workflow.add_node("Research Manager", research_manager_node)
-        workflow.add_node("Trader", trader_node)
-        workflow.add_node("Aggressive Analyst", aggressive_analyst)
-        workflow.add_node("Neutral Analyst", neutral_analyst)
-        workflow.add_node("Conservative Analyst", conservative_analyst)
-        workflow.add_node("Portfolio Manager", portfolio_manager_node)
 
         # The analysts work at the same time; the research debate starts once
         # every one of them has filed its report. The memory log settles past
@@ -194,7 +181,9 @@ class GraphSetup:
             def load_sec_earnings(state):
                 if state.get("asset_type", "stock") != "stock":
                     return {}
-                return {"sec_earnings": get_sec_earnings(state["company_of_interest"], state["trade_date"])}
+                return {"sec_earnings": get_sec_earnings(
+                    state["company_of_interest"], available_information_date(state)
+                )}
 
             workflow.add_node("SEC Earnings", load_sec_earnings)
             workflow.add_edge(START, "SEC Earnings")
@@ -212,6 +201,28 @@ class GraphSetup:
                 self.conditional_logic.should_continue_debate,
                 DEBATE_PATH_MAP,
             )
+        finish = {
+            GraphMode.FULL: self._add_full_path,
+            GraphMode.RESEARCH: self._add_research_path,
+        }
+        finish[self.mode](workflow)
+        return workflow
+
+    def _add_research_path(self, workflow):
+        workflow.add_node("Research Manager", create_research_manager(self.deep_thinking_llm, final=True))
+        workflow.add_edge("Research Manager", END)
+
+    def _add_full_path(self, workflow):
+        workflow.add_node("Research Manager", create_research_manager(self.deep_thinking_llm))
+        workflow.add_node("Trader", create_trader(self.quick_thinking_llm))
+        workflow.add_node("Aggressive Analyst", create_aggressive_debator(self.quick_thinking_llm))
+        workflow.add_node("Neutral Analyst", create_neutral_debator(self.quick_thinking_llm))
+        workflow.add_node("Conservative Analyst", create_conservative_debator(self.quick_thinking_llm))
+        workflow.add_node("Portfolio Manager", create_portfolio_manager(
+            self.deep_thinking_llm,
+            weight_backtest=self.weight_backtest,
+            probability_sizing=self.probability_sizing,
+        ))
         workflow.add_edge("Research Manager", "Trader")
         workflow.add_edge("Trader", "Aggressive Analyst")
         # All three risk edges share the complete RISK_ANALYSIS_PATH_MAP (#1088).
@@ -227,5 +238,3 @@ class GraphSetup:
             )
 
         workflow.add_edge("Portfolio Manager", END)
-
-        return workflow

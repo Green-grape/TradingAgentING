@@ -100,7 +100,7 @@ class _FakeBuffer:
         self.selected_analysts = []
         self._processed_message_ids = set()
 
-    def init_for_analysis(self, selected_analysts):
+    def init_for_analysis(self, selected_analysts, *, mode):
         self.selected_analysts = [a.lower() for a in selected_analysts]
 
     def add_message(self, kind, content):

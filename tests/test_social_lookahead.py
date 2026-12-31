@@ -38,18 +38,18 @@ def test_in_window_bounds_and_exclusive_upper():
     end = datetime(2026, 5, 9)
     assert in_window(datetime(2026, 5, 5, tzinfo=UTC), start, end) is True
     assert in_window(datetime(2026, 5, 9, 23, 59, tzinfo=UTC), start, end) is True
-    # exactly midnight after end -> excluded (no leak)
-    assert in_window(datetime(2026, 5, 10, 0, 0, tzinfo=UTC), start, end) is False
+    # New York midnight following the cutoff is the exclusive bound.
+    assert in_window(datetime(2026, 5, 10, 4, 0, tzinfo=UTC), start, end) is False
     # offset-aware converted, not truncated: 05-10T01:00+05:00 == 05-09T20:00Z
     assert in_window(datetime.fromisoformat("2026-05-10T01:00:00+05:00"), start, end) is True
 
 
 @pytest.mark.unit
-def test_in_window_undated_excluded_in_backtest_kept_live():
+def test_in_window_undated_excluded_historical_and_live():
     old = datetime(2026, 5, 9)
     assert in_window(None, datetime(2026, 5, 1), old) is False       # historical
     now = datetime.now(UTC)
-    assert in_window(None, now, now) is True                          # live
+    assert in_window(None, now, now) is False                          # live
 
 
 # --- StockTwits -------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""Official earnings releases available before the analysis date."""
+"""Official earnings releases public by the inclusive New York cutoff."""
 
 import logging
 import re
@@ -102,7 +102,7 @@ def _earnings_exhibits(cik, company, filing):
 
 def get_sec_earnings(ticker: str, as_of_date: str) -> str:
     """Fetch the latest Item 2.02 release in the previous 120 days, as filed."""
-    cutoff = overview_cutoff(as_of_date)
+    cutoff = overview_cutoff(as_of_date) + timedelta(days=1)
     try:
         cik = cik_for(ticker)
         if not cik:
@@ -121,7 +121,8 @@ def get_sec_earnings(ticker: str, as_of_date: str) -> str:
             if filing is None:
                 continue
             heading = (
-                f"SEC Form 8-K Item 2.02, accepted {filing.accepted.isoformat()}\nFiling: {filing.url}"
+                f"SEC Form 8-K Item 2.02, accepted {filing.accepted.isoformat()}\n"
+                f"SEC public filing date (America/New_York): {filing.available}\nFiling: {filing.url}"
             )
             exhibits = _earnings_exhibits(issuer, submissions.get("name", ticker), filing)
             if exhibits:

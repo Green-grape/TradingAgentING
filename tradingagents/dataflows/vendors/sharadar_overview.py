@@ -183,7 +183,7 @@ def _cash_cycle(actions, prices, start, session):
 
 
 def overview(
-    api_key, symbol, cutoff, sec, existing, sources, *, dividend_events=None, require_vintage=False
+    api_key, symbol, cutoff, sec, existing, sources, *, dividend_events=None, require_vintage=False, price_day=None
 ):
     """Return additions and reasons for eligible fields still missing."""
     result = MarketOverview()
@@ -193,6 +193,7 @@ def overview(
 
     ticker = _ticker(symbol)
     last = cutoff - timedelta(days=1)
+    price_end = min(last, price_day) if price_day else last
     sec_values = sec.values
     result.missing = dict.fromkeys(
         todo, "Sharadar: no independently verified SEC input on the same definition and period"
@@ -351,7 +352,7 @@ def overview(
         return actions
 
     def read_prices(target, start):
-        return read("stocks", start, last, "ticker,date,close,closeunadj", target=target)
+        return read("stocks", start, price_end, "ticker,date,close,closeunadj", target=target)
 
     actions = read_actions(ticker)
     action_ref = _source("actions", ticker, action_start, last, "completed corporate actions")
@@ -426,7 +427,7 @@ def overview(
             )
     session = max(prices, default=None)
     close = _positive(prices.get(session, {}).get("closeunadj"))
-    if session and (cutoff - session).days > 7:
+    if session and ((price_day and session != price_end) or (cutoff - session).days > 7):
         close = None
     if existing.get("PreviousClose") is not None and (
         existing.get("PriceDate") != (session.isoformat() if session else None)
@@ -441,7 +442,7 @@ def overview(
     )
     if close is None or actions is None:
         return result
-    quote_ref = _source("stocks", ticker, price_start, last, f"unadjusted close {session}")
+    quote_ref = _source("stocks", ticker, price_start, price_end, f"unadjusted close {session}")
     quote_ref += " | " + action_ref
 
     def per_share(field, amount):

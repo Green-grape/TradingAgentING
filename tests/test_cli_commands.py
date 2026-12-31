@@ -36,6 +36,37 @@ def test_options_still_parse_without_a_subcommand(runner):
 
 
 @pytest.mark.unit
+def test_analysis_passes_mode_and_forecast_horizon(runner):
+    result = runner.invoke(m.app, ["--mode", "research", "--forecast-horizon", "3"])
+    assert result.exit_code == 0, result.output
+    assert calls[0][1]["flags"]["mode"] == "research"
+    assert calls[0][1]["flags"]["forecast_horizon"] == 3
+    assert runner.invoke(m.app, ["--forecast-horizon", "0"]).exit_code == 2
+
+
+@pytest.mark.unit
+def test_weight_backtest_options(runner, monkeypatch, tmp_path):
+    from tradingagents import weight_backtest
+
+    seen = {}
+
+    def backtest(*args, **kwargs):
+        seen.update(kwargs)
+        return tmp_path / "trades.csv", [{"trade_quantity": 0}], 10000, "2026-07-31"
+
+    monkeypatch.setattr(weight_backtest, "run_weight_backtest", backtest)
+    args = ["weight-backtest", "AMZN", "--start", "2026-06-30", "--end", "2026-07-31",
+            "--analysts", "market,social,news,fundamentals"]
+    assert runner.invoke(m.app, args).exit_code == 0
+    assert seen["mode"] == "full" and seen["every"] == 5
+    assert runner.invoke(m.app, [*args, "--mode", "research", "--every", "3", "--probability-sizing"]).exit_code == 0
+    assert seen["mode"] == "research" and seen["every"] == 3 and seen["probability_sizing"]
+    assert seen["analysts"] == ["market", "social", "news", "fundamentals"]
+    assert runner.invoke(m.app, [*args, "--mode", "unknown"]).exit_code == 2
+    assert runner.invoke(m.app, [*args, "--every", "0"]).exit_code == 2
+
+
+@pytest.mark.unit
 def test_backtest_does_not_also_run_an_analysis(runner, monkeypatch, tmp_path):
     swept = []
     monkeypatch.setattr(m, "run_backtest", lambda *a, **kw: swept.append((a, kw)) or _Result(tmp_path))

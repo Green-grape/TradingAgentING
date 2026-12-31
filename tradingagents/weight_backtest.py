@@ -1,11 +1,14 @@
-"""A single-asset portfolio driven by weekly signed target weights."""
+"""A single-asset portfolio driven by signed target weights at a fixed trading-session cadence."""
 
 from __future__ import annotations
 
 import csv
+import json
+import logging
 import math
 from datetime import date, timedelta
 from pathlib import Path
+from time import perf_counter
 
 import pandas as pd
 from pydantic import BaseModel, Field
@@ -14,9 +17,18 @@ from tradingagents.agents.schemas import UpsideForecast
 from tradingagents.backtest import _new_run
 from tradingagents.dataflows.date_window import get_current_date
 from tradingagents.dataflows.vendors.yahoo.market import get_open_close
+from tradingagents.forecast import (
+    DEFAULT_FORECAST_HORIZON,
+    ForecastDates,
+    GraphMode,
+    probability_to_weight,
+    validate_forecast_horizon,
+)
 from tradingagents.graph.trading_graph import TradingAgentsGraph
+from tradingagents.memory.settlement import resolve_benchmark
 from tradingagents.portfolio import PortfolioContext, Position
-from scipy.stats import norm
+
+logger = logging.getLogger(__name__)
 
 
 class TargetWeight(BaseModel):
@@ -30,22 +42,18 @@ class TargetWeight(BaseModel):
     probability_up: float | None = None
 
 
-def probability_to_weight(probability_up: float) -> float:
-    """Map a forecast to signed exposure via the standard normal CDF."""
-    if not 0 <= probability_up <= 1:
-        raise ValueError("Upside probability must be between 0 and 1")
-    if probability_up in (0, 1):
-        return 2 * probability_up - 1
-    z = (probability_up - 0.5) / math.sqrt(probability_up * (1 - probability_up))
-    return 2 * norm.cdf(z) - 1
-
-
-def simulate(prices, start, end, initial_cash, decide, record=None):
-    """Start in cash, decide at the first close and weekly, trade at the next open.
+def simulate(
+    prices, start, end, initial_cash, decide, record=None, *,
+    every=DEFAULT_FORECAST_HORIZON, pass_forecast_dates=False,
+):
+    """Schedule analysis every N sessions; trade at the next open.
 
     Adjusted prices, fractional units, no fees or short borrowing costs; fills
-    assume the opening price is available for sizing at that same price.
+    assume the opening price is available for sizing at that same price. Each
+    forecast and exposure is evaluated at the open N sessions after the fill.
+    The final value is marked at the last such open within the requested range.
     """
+    every = validate_forecast_horizon(every)
     start, end = date.fromisoformat(start), date.fromisoformat(end)
     if end < start or initial_cash <= 0 or not math.isfinite(initial_cash):
         raise ValueError("Invalid dates or initial cash")
@@ -70,11 +78,15 @@ def simulate(prices, start, end, initial_cash, decide, record=None):
         raise ValueError(
             "No valid daily open and close prices for the requested period"
         )
-    days = list(series.index)
+    days = [day.date().isoformat() for day in series.index]
+    if len(days) < every + 2:
+        raise ValueError(f"At least {every + 2} trading sessions are required for a complete {every}-session forecast")
+    opens = series["Open"].to_numpy()
+    closes = series["Close"].to_numpy()
     cash, shares = initial_cash, 0.0
     rows = [
         {
-            "date": days[0].date().isoformat(),
+            "date": days[0],
             "action": "initial cash",
             "price": "",
             "weight": 0.0,
@@ -83,30 +95,29 @@ def simulate(prices, start, end, initial_cash, decide, record=None):
             "cash": cash,
             "value": initial_cash,
             "decision_date": "",
+            "information_cutoff_date": "",
             "reason": "",
+            "forecast_exit_date": "",
+            "forecast_exit_open": "",
+            "realized_return": "",
+            "value_at_forecast_exit": "",
         }
     ]
     if record:
         record(rows[-1])
-    # Weekly decisions use the final session of completed weeks. The first
-    # session gets a decision of its own if there is another open to trade at.
-    weeks = {}
-    for day in days:
-        friday = day.date() + timedelta(days=4 - day.weekday())
-        if day.weekday() <= 4 and friday <= end:
-            weeks[friday] = day
-    decision_days = {days[0], *weeks.values()}
-    for day_index, decision_day in enumerate(days[:-1]):
-        if decision_day not in decision_days:
-            continue
-        execution = days[day_index + 1]
-        price = float(series.loc[decision_day, "Close"])
+    for day_index in range(0, len(days) - every - 1, every):
+        decision_day = days[day_index]
+        fill_index = day_index + 1
+        exit_index = fill_index + every
+        price = float(closes[day_index])
         value = cash + shares * price
         if not math.isfinite(value) or value <= 0:
             raise ValueError("Portfolio equity is non-positive at decision")
-        target = decide(decision_day.date().isoformat(), cash, shares, price, value)
+        dates = ForecastDates(decision_day, days[fill_index], days[exit_index], decision_day)
+        args = (decision_day, cash, shares, price, value)
+        target = decide(*args, forecast_dates=dates) if pass_forecast_dates else decide(*args)
         target = TargetWeight.model_validate(target)
-        fill = float(series.loc[execution, "Open"])
+        fill = float(opens[fill_index])
         value_at_fill = cash + shares * fill
         if not math.isfinite(value_at_fill) or value_at_fill <= 0:
             raise ValueError("Portfolio equity is non-positive at execution")
@@ -116,8 +127,12 @@ def simulate(prices, start, end, initial_cash, decide, record=None):
         )
         trade_quantity = new_shares - shares
         shares, cash = new_shares, value_at_fill * (1 - target.weight)
+        exit_open = float(opens[exit_index])
+        exit_value = cash + shares * exit_open
+        if not math.isfinite(exit_value) or exit_value <= 0:
+            raise ValueError("Portfolio equity is non-positive at forecast exit")
         row = {
-            "date": execution.date().isoformat(),
+            "date": days[fill_index],
             "action": action,
             "price": fill,
             "weight": target.weight,
@@ -125,18 +140,30 @@ def simulate(prices, start, end, initial_cash, decide, record=None):
             "shares": shares,
             "cash": cash,
             "value": value_at_fill,
-            "decision_date": decision_day.date().isoformat(),
+            "decision_date": decision_day,
+            "information_cutoff_date": dates.information_cutoff_date,
             "reason": target.reason,
+            "forecast_exit_date": days[exit_index],
+            "forecast_exit_open": exit_open,
+            "realized_return": exit_open / fill - 1,
+            "value_at_forecast_exit": exit_value,
         }
         if target.probability_up is not None:
             row["probability_up"] = target.probability_up
         rows.append(row)
         if record:
             record(row)
-    final = cash + shares * float(series["Close"].iloc[-1])
-    if not math.isfinite(final) or final <= 0:
-        raise ValueError("Portfolio equity is non-positive at final close")
-    return rows, final, days[-1].date().isoformat()
+    return rows, rows[-1]["value_at_forecast_exit"], rows[-1]["forecast_exit_date"]
+
+
+def _benchmark_return(benchmark, entry, exit_date):
+    end_exclusive = (date.fromisoformat(exit_date) + timedelta(days=1)).isoformat()
+    opens = get_open_close(benchmark, entry, end_exclusive)["Open"].copy()
+    opens.index = pd.to_datetime(opens.index).tz_localize(None).normalize()
+    first, last = (float(opens.loc[pd.Timestamp(day)]) for day in (entry, exit_date))
+    if not all(math.isfinite(price) and price > 0 for price in (first, last)):
+        raise ValueError("Benchmark entry and exit require valid adjusted opens")
+    return last / first - 1
 
 
 def run_weight_backtest(
@@ -149,7 +176,12 @@ def run_weight_backtest(
     progress=None,
     *,
     probability_sizing=False,
+    every=DEFAULT_FORECAST_HORIZON,
+    mode=GraphMode.FULL,
 ):
+    started = perf_counter()
+    every = validate_forecast_horizon(every)
+    mode = GraphMode(mode)
     if end > get_current_date():
         raise ValueError("End date cannot be in the future")
     # Exclude today's potentially incomplete bar, regardless of local timezone.
@@ -168,11 +200,17 @@ def run_weight_backtest(
         "memory_log_path": str(run_dir / "memory.md"),
         "weight_backtest": True,
         "probability_sizing": probability_sizing,
+        "forecast_horizon": every,
+        "mode": mode.value,
     }
-    graph = TradingAgentsGraph(analysts, config=run_config)
+    graph = None
     path = run_dir / "trades.csv"
+    save_probability = probability_sizing or mode is GraphMode.RESEARCH
 
-    def decide(day, cash, shares, price, value):
+    def decide(day, cash, shares, price, value, *, forecast_dates):
+        nonlocal graph
+        if graph is None:
+            graph = TradingAgentsGraph(analysts, config=run_config)
         if progress:
             progress(day)
         portfolio = PortfolioContext(
@@ -183,7 +221,7 @@ def run_weight_backtest(
             equity=value,
             current_weight=shares * price / value,
         )
-        state, signal = graph.propagate(ticker, day, portfolio=portfolio)
+        state, signal = graph.propagate(ticker, day, portfolio=portfolio, forecast_dates=forecast_dates)
         if probability_sizing:
             forecast = UpsideForecast(probability_up=state.get("final_probability_up"))
             return TargetWeight(
@@ -193,11 +231,14 @@ def run_weight_backtest(
             )
         weight = state.get("final_target_weight")
         if signal == "REVIEW" or weight is None:
-            raise ValueError(f"No valid PM target weight for {day}; stopping")
-        return TargetWeight(weight=weight, reason=state.get("final_trade_decision", ""))
+            raise ValueError(f"No valid {mode} target weight for {day}; stopping")
+        return TargetWeight(
+            weight=weight, reason=state.get("final_trade_decision", ""),
+            probability_up=state.get("final_probability_up") if save_probability else None,
+        )
 
     def record(row):
-        if probability_sizing:
+        if save_probability:
             row = {**row, "probability_up": row.get("probability_up")}
         exists = path.exists()
         with path.open("a", newline="", encoding="utf-8") as handle:
@@ -206,5 +247,36 @@ def run_weight_backtest(
                 writer.writeheader()
             writer.writerow(row)
 
-    rows, final, last = simulate(prices, start, end, initial_cash, decide, record)
+    rows, final, last = simulate(
+        prices, start, end, initial_cash, decide, record, every=every, pass_forecast_dates=True
+    )
+    benchmark = resolve_benchmark(ticker, config)
+    entry = rows[1]["date"]
+    benchmark_error = None
+    try:
+        benchmark_return = _benchmark_return(benchmark, entry, last)
+    except Exception as exc:
+        logger.warning("Benchmark %s unavailable for %s through %s: %s", benchmark, entry, last, exc)
+        benchmark_return = None
+        benchmark_error = str(exc)
+    strategy_return = final / initial_cash - 1
+    summary = {
+        "ticker": ticker,
+        "mode": mode.value,
+        "forecast_horizon": every,
+        "probability_sizing": probability_sizing,
+        "entry_date": entry,
+        "exit_date": last,
+        "initial_cash": initial_cash,
+        "final_value": final,
+        "return": strategy_return,
+        "benchmark": benchmark,
+        "benchmark_return": benchmark_return,
+        "excess_return": strategy_return - benchmark_return if benchmark_return is not None else None,
+        "benchmark_error": benchmark_error,
+        "trades": sum(row["trade_quantity"] != 0 for row in rows),
+        "decisions": len(rows) - 1,
+        "elapsed_seconds": perf_counter() - started,
+    }
+    (run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return path, rows, final, last

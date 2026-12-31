@@ -316,7 +316,7 @@ def cash_dividend_window(rows, symbol, cutoff, start, end, splits, *, by_declara
     return sum(event[3] for event in current), evidence
 
 
-def market_overview(client, symbol, cutoff, sec):
+def market_overview(client, symbol, cutoff, sec, *, price_day=None):
     """Use the last completed day strictly before the shared SEC cutoff."""
     symbol = symbol.strip().upper().replace(".", "-")
     last_day = cutoff - timedelta(days=1)
@@ -358,8 +358,15 @@ def market_overview(client, symbol, cutoff, sec):
     def window(days):
         return {"from": (cutoff - timedelta(days=days)).isoformat(), "to": last_day.isoformat()}
 
-    prices = _dated(read(_PRICES, **window(390)), cutoff)
-    caps = _dated(read(_CAP, **window(14)), cutoff)
+    require_price_day = price_day is not None
+    price_day = min(last_day, price_day) if require_price_day else last_day
+    price_cutoff = price_day + timedelta(days=1)
+
+    def price_window(days):
+        return {**window(days), "to": price_day.isoformat()}
+
+    prices = _dated(read(_PRICES, **price_window(390)), price_cutoff)
+    caps = _dated(read(_CAP, **price_window(14)), price_cutoff)
     split_rows = read(_SPLITS)
     splits = _dated(split_rows, cutoff)
     ratios = {
@@ -405,7 +412,7 @@ def market_overview(client, symbol, cutoff, sec):
             if ticker == symbol:
                 raw_price, history = close, split_rows
             else:
-                row = _dated(read(_PRICES, ticker, **window(7)), cutoff).get(session, {})
+                row = _dated(read(_PRICES, ticker, **price_window(7)), price_cutoff).get(session, {})
                 raw_price = _positive(row.get("adjClose"))
                 history = read(_SPLITS, ticker)
             if (
@@ -437,7 +444,7 @@ def market_overview(client, symbol, cutoff, sec):
 
     close = None
     session = max(prices, default=None)
-    if session and (cutoff - session).days <= 7:
+    if session and (session == price_day if require_price_day else (cutoff - session).days <= 7):
         close = _positive(prices[session].get("adjClose"))
         cap = _positive(caps.get(session, {}).get("marketCap"))
         cap_source = source(_CAP, session)
@@ -638,11 +645,11 @@ def market_overview(client, symbol, cutoff, sec):
     result.missing["DividendYield"] = (
         "No eligible close, class-compatible declared dividend, or verified split basis"
     )
-    stock = _dated(read(_RETURNS, **window(5 * 366 + 65)), cutoff)
-    market = _dated(read(_INDEX, "^GSPC", **window(5 * 366 + 65)), cutoff)
+    stock = _dated(read(_RETURNS, **price_window(5 * 366 + 65)), price_cutoff)
+    market = _dated(read(_INDEX, "^GSPC", **price_window(5 * 366 + 65)), price_cutoff)
     add(
         "Beta",
-        _beta(stock, market, cutoff),
+        _beta(stock, market, price_cutoff),
         source(_RETURNS, f"{symbol} before {cutoff}")
         + " | "
         + source(_INDEX, f"^GSPC before {cutoff}"),

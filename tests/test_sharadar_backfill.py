@@ -1,5 +1,5 @@
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -94,7 +94,7 @@ def test_routed_backfill_admits_only_eligible_definition_and_preserves_values(
         "overview",
         lambda *_, **__: sharadar_backfill.MarketOverview(),
     )
-    row = json.loads(sec_fmp_overview.get_fundamentals("BRK-B", str(DAY)))
+    row = json.loads(sec_fmp_overview.get_fundamentals("BRK-B", str(DAY - timedelta(days=1))))
     assert row["Sector"] == "Financial Services"
     assert row["GrossProfitTTM"] == 0 and row["Sources"]["GrossProfitTTM"] == "SEC"
     assert row["TrailingPE"] == 42 and row["ForwardPE"] == 8

@@ -1,18 +1,18 @@
-"""The data tools the analysts call.
-
-Each dated tool takes the run's ``trade_date`` from graph state (``InjectedState``)
-and never serves data past it, whatever date the model asks for.
-"""
+"""Agent tools with graph-injected publication and completed-session bounds."""
 
 from typing import Annotated, Literal
 
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 
-from tradingagents.dataflows.date_window import as_of, as_of_window
+from tradingagents.dataflows.date_window import as_of, as_of_window, available_information_date
 from tradingagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
 from tradingagents.dataflows.router import no_data_available, route_to_vendor, vendor_unavailable
 from tradingagents.dataflows.vendors.yahoo.snapshot import build_verified_market_snapshot
+
+
+def _information_limit(state, trade_date):
+    return available_information_date(state) if state and state.get("information_cutoff_date") else trade_date
 
 
 @tool
@@ -21,6 +21,7 @@ def get_stock_data(
     start_date: Annotated[str, "Start date in yyyy-mm-dd format"],
     end_date: Annotated[str, "End date in yyyy-mm-dd format"],
     trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    state: Annotated[dict, InjectedState] = None,
 ) -> str:
     """
     Retrieve stock price data (OHLCV) for the instrument under analysis.
@@ -32,7 +33,7 @@ def get_stock_data(
         str: A formatted dataframe containing the price data for the instrument over the date range.
     """
     try:
-        start_date, end_date = as_of_window(start_date, end_date, trade_date)
+        start_date, end_date = as_of_window(start_date, end_date, (state or {}).get("market_data_end_date", trade_date))
     except ValueError as e:
         return str(e)
     return route_to_vendor("get_stock_data", symbol, start_date, end_date)
@@ -45,6 +46,7 @@ def get_indicators(
     curr_date: Annotated[str, "The current trading date you are trading on, YYYY-mm-dd"],
     look_back_days: Annotated[int, "how many days to look back"] = 30,
     trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    state: Annotated[dict, InjectedState] = None,
 ) -> str:
     """
     Retrieve a single technical indicator for the instrument under analysis.
@@ -58,7 +60,7 @@ def get_indicators(
     """
     # LLMs sometimes pass multiple indicators as a comma-separated string;
     # split and process each individually.
-    curr_date = as_of(curr_date, trade_date)
+    curr_date = as_of(curr_date, (state or {}).get("market_data_end_date", trade_date))
     indicators = [i.strip().lower() for i in indicator.split(",") if i.strip()]
     results = []
     for ind in indicators:
@@ -77,6 +79,7 @@ def get_verified_market_snapshot(
         int, "number of recent trading rows to include for sanity-checking"
     ] = 30,
     trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    state: Annotated[dict, InjectedState] = None,
 ) -> str:
     """Deterministic verification snapshot for exact market-data claims.
 
@@ -87,7 +90,7 @@ def get_verified_market_snapshot(
     """
     # An exception out of a tool would end the run.
     try:
-        return build_verified_market_snapshot(symbol, as_of(curr_date, trade_date), look_back_days)
+        return build_verified_market_snapshot(symbol, as_of(curr_date, (state or {}).get("market_data_end_date", trade_date)), look_back_days)
     except VendorUnavailableError as exc:
         return vendor_unavailable("get_verified_market_snapshot", exc)
     except NoMarketDataError as exc:
@@ -97,75 +100,84 @@ def get_verified_market_snapshot(
 @tool
 def get_fundamentals(
     ticker: Annotated[str, InjectedState("company_of_interest")],
-    curr_date: Annotated[str, "current date you are trading at, yyyy-mm-dd"],
+    curr_date: Annotated[str, "as-of publication date, yyyy-mm-dd"],
     trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    state: Annotated[dict, InjectedState] = None,
 ) -> str:
     """
     Retrieve comprehensive fundamental data for the instrument under analysis.
     Uses the configured fundamental_data vendor.
     Args:
-        curr_date (str): Current date you are trading at, yyyy-mm-dd
+        curr_date (str): As-of publication date, yyyy-mm-dd
     Returns:
         str: A formatted report containing comprehensive fundamental data
     """
-    return route_to_vendor("get_fundamentals", ticker, as_of(curr_date, trade_date))
+    cutoff = as_of(curr_date, _information_limit(state, trade_date))
+    if state and state.get("market_data_end_date"):
+        return route_to_vendor(
+            "get_fundamentals", ticker, cutoff, price_date=state["market_data_end_date"],
+        )
+    return route_to_vendor("get_fundamentals", ticker, cutoff)
 
 
 @tool
 def get_balance_sheet(
     ticker: Annotated[str, InjectedState("company_of_interest")],
     freq: Annotated[Literal["annual", "quarterly"], "reporting frequency"] = "quarterly",
-    curr_date: Annotated[str, "current date you are trading at, yyyy-mm-dd"] = None,
+    curr_date: Annotated[str, "as-of publication date, yyyy-mm-dd"] = None,
     trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    state: Annotated[dict, InjectedState] = None,
 ) -> str:
     """
     Retrieve balance sheet data for the instrument under analysis.
     Uses the configured fundamental_data vendor.
     Args:
         freq (str): Reporting frequency: annual/quarterly (default quarterly)
-        curr_date (str): Current date you are trading at, yyyy-mm-dd
+        curr_date (str): As-of publication date, yyyy-mm-dd
     Returns:
         str: A formatted report containing balance sheet data
     """
-    return route_to_vendor("get_balance_sheet", ticker, freq, as_of(curr_date, trade_date))
+    return route_to_vendor("get_balance_sheet", ticker, freq, as_of(curr_date, _information_limit(state, trade_date)))
 
 
 @tool
 def get_cashflow(
     ticker: Annotated[str, InjectedState("company_of_interest")],
     freq: Annotated[Literal["annual", "quarterly"], "reporting frequency"] = "quarterly",
-    curr_date: Annotated[str, "current date you are trading at, yyyy-mm-dd"] = None,
+    curr_date: Annotated[str, "as-of publication date, yyyy-mm-dd"] = None,
     trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    state: Annotated[dict, InjectedState] = None,
 ) -> str:
     """
     Retrieve cash flow statement data for the instrument under analysis.
     Uses the configured fundamental_data vendor.
     Args:
         freq (str): Reporting frequency: annual/quarterly (default quarterly)
-        curr_date (str): Current date you are trading at, yyyy-mm-dd
+        curr_date (str): As-of publication date, yyyy-mm-dd
     Returns:
         str: A formatted report containing cash flow statement data
     """
-    return route_to_vendor("get_cashflow", ticker, freq, as_of(curr_date, trade_date))
+    return route_to_vendor("get_cashflow", ticker, freq, as_of(curr_date, _information_limit(state, trade_date)))
 
 
 @tool
 def get_income_statement(
     ticker: Annotated[str, InjectedState("company_of_interest")],
     freq: Annotated[Literal["annual", "quarterly"], "reporting frequency"] = "quarterly",
-    curr_date: Annotated[str, "current date you are trading at, yyyy-mm-dd"] = None,
+    curr_date: Annotated[str, "as-of publication date, yyyy-mm-dd"] = None,
     trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    state: Annotated[dict, InjectedState] = None,
 ) -> str:
     """
     Retrieve income statement data for the instrument under analysis.
     Uses the configured fundamental_data vendor.
     Args:
         freq (str): Reporting frequency: annual/quarterly (default quarterly)
-        curr_date (str): Current date you are trading at, yyyy-mm-dd
+        curr_date (str): As-of publication date, yyyy-mm-dd
     Returns:
         str: A formatted report containing income statement data
     """
-    return route_to_vendor("get_income_statement", ticker, freq, as_of(curr_date, trade_date))
+    return route_to_vendor("get_income_statement", ticker, freq, as_of(curr_date, _information_limit(state, trade_date)))
 
 
 @tool
@@ -174,6 +186,7 @@ def get_news(
     start_date: Annotated[str, "Start date in yyyy-mm-dd format"],
     end_date: Annotated[str, "End date in yyyy-mm-dd format"],
     trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    state: Annotated[dict, InjectedState] = None,
 ) -> str:
     """
     Retrieve news data for the instrument under analysis.
@@ -185,7 +198,7 @@ def get_news(
         str: A formatted string containing news data
     """
     try:
-        start_date, end_date = as_of_window(start_date, end_date, trade_date)
+        start_date, end_date = as_of_window(start_date, end_date, _information_limit(state, trade_date))
     except ValueError as e:
         return str(e)
     return route_to_vendor("get_news", ticker, start_date, end_date)
@@ -197,6 +210,7 @@ def get_global_news(
     look_back_days: Annotated[int | None, "Days to look back; omit to use the configured default"] = None,
     limit: Annotated[int | None, "Max articles to return; omit to use the configured default"] = None,
     trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    state: Annotated[dict, InjectedState] = None,
 ) -> str:
     """
     Retrieve global news data.
@@ -212,13 +226,14 @@ def get_global_news(
     Returns:
         str: A formatted string containing global news data
     """
-    return route_to_vendor("get_global_news", as_of(curr_date, trade_date), look_back_days, limit)
+    return route_to_vendor("get_global_news", as_of(curr_date, _information_limit(state, trade_date)), look_back_days, limit)
 
 
 @tool
 def get_insider_transactions(
     ticker: Annotated[str, InjectedState("company_of_interest")],
     trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    state: Annotated[dict, InjectedState] = None,
 ) -> str:
     """
     Retrieve insider transaction information about a company.
@@ -226,7 +241,7 @@ def get_insider_transactions(
     Returns:
         str: A report of insider transaction data
     """
-    return route_to_vendor("get_insider_transactions", ticker, trade_date or None)
+    return route_to_vendor("get_insider_transactions", ticker, _information_limit(state, trade_date) or None)
 
 
 @tool
@@ -244,6 +259,7 @@ def get_macro_indicators(
         int | None, "Trailing window length in days; omit for a 1-year window"
     ] = None,
     trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    state: Annotated[dict, InjectedState] = None,
 ) -> str:
     """
     Retrieve a macroeconomic indicator time series from FRED (Federal Reserve
@@ -261,7 +277,7 @@ def get_macro_indicators(
     Returns:
         str: A formatted markdown report of the macro series
     """
-    return route_to_vendor("get_macro_indicators", indicator, as_of(curr_date, trade_date), look_back_days)
+    return route_to_vendor("get_macro_indicators", indicator, as_of(curr_date, _information_limit(state, trade_date)), look_back_days)
 
 
 @tool
@@ -273,6 +289,7 @@ def get_prediction_markets(
     ],
     limit: Annotated[int | None, "Max markets to return; omit for a default of 6"] = None,
     trade_date: Annotated[str, InjectedState("trade_date")] = "",
+    state: Annotated[dict, InjectedState] = None,
 ) -> str:
     """
     Retrieve market-implied probabilities as of the analysis date from
@@ -288,4 +305,4 @@ def get_prediction_markets(
     Returns:
         str: A formatted markdown report of matching prediction markets
     """
-    return route_to_vendor("get_prediction_markets", topic, limit, trade_date or None)
+    return route_to_vendor("get_prediction_markets", topic, limit, _information_limit(state, trade_date) or None)

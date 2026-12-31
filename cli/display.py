@@ -15,6 +15,7 @@ from rich.spinner import Spinner
 from rich.table import Table
 from rich.text import Text
 
+from tradingagents.forecast import GraphMode
 from tradingagents.graph.analyst_execution import (
     ANALYST_NODE_SPECS,
     AnalystExecutionPlan,
@@ -62,7 +63,7 @@ class MessageBuffer:
         self.selected_analysts = []
         self._processed_message_ids = set()
 
-    def init_for_analysis(self, selected_analysts):
+    def init_for_analysis(self, selected_analysts, *, mode=GraphMode.FULL):
         """Initialize agent status and report sections based on selected analysts.
 
         Args:
@@ -76,13 +77,14 @@ class MessageBuffer:
             if analyst_key in self.ANALYST_MAPPING:
                 self.agent_status[self.ANALYST_MAPPING[analyst_key]] = "pending"
 
-        for team_agents in self.FIXED_AGENTS.values():
+        fixed_teams = self.FIXED_AGENTS.values() if mode == GraphMode.FULL else (self.FIXED_AGENTS["Research Team"],)
+        for team_agents in fixed_teams:
             for agent in team_agents:
                 self.agent_status[agent] = "pending"
 
         self.report_sections = {}
-        for section, (analyst_key, _) in self.REPORT_SECTIONS.items():
-            if analyst_key is None or analyst_key in self.selected_analysts:
+        for section, (_, agent) in self.REPORT_SECTIONS.items():
+            if agent in self.agent_status:
                 self.report_sections[section] = None
 
         # Reset other state
@@ -396,6 +398,7 @@ def display_complete_report(final_state):
         for title, content in analysts:
             console.print(Panel(Markdown(content), title=title, border_style="blue", padding=(1, 2)))
 
+    research_mode = final_state.get("mode") == GraphMode.RESEARCH
     # II. Research Team Reports
     if final_state.get("investment_debate_state"):
         debate = final_state["investment_debate_state"]
@@ -404,8 +407,9 @@ def display_complete_report(final_state):
             research.append(("Bull Researcher", debate["bull_history"]))
         if debate.get("bear_history"):
             research.append(("Bear Researcher", debate["bear_history"]))
-        if final_state.get("investment_plan"):
-            research.append(("Research Manager", final_state["investment_plan"]))
+        manager = final_state.get("final_trade_decision" if research_mode else "investment_plan")
+        if manager:
+            research.append(("Research Manager", manager))
         if research:
             console.print(Panel("[bold]II. Research Team Decision[/bold]", border_style="magenta"))
             for title, content in research:
@@ -432,7 +436,7 @@ def display_complete_report(final_state):
                 console.print(Panel(Markdown(content), title=title, border_style="blue", padding=(1, 2)))
 
     # V. Portfolio Manager Decision
-    if final_state.get("final_trade_decision"):
+    if not research_mode and final_state.get("final_trade_decision"):
         console.print(Panel("[bold]V. Portfolio Manager Decision[/bold]", border_style="green"))
         console.print(Panel(Markdown(final_state["final_trade_decision"]), title="Portfolio Manager", border_style="blue", padding=(1, 2)))
 

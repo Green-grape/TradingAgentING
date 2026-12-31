@@ -1,63 +1,30 @@
-import json
-from datetime import date
+from unittest.mock import Mock
 
 import pytest
 
-from tradingagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
+from tradingagents.dataflows import router
+from tradingagents.dataflows.errors import NoMarketDataError
 from tradingagents.dataflows.vendors.alpha_vantage import fundamentals as av
 
 
-def filing(end, filed, form="10-Q", accession="one"):
-    return {"end": date.fromisoformat(end), "filed": date.fromisoformat(filed),
-            "form": form, "accession": accession}
+@pytest.mark.parametrize("query", [av.get_balance_sheet, av.get_income_statement, av.get_cashflow])
+def test_dated_alpha_vantage_statements_are_unavailable_without_a_vintage(monkeypatch, query):
+    fetch = Mock(return_value={"quarterlyReports": [{"totalRevenue": "revised"}]})
+    monkeypatch.setattr(av, "_make_api_request", fetch)
+    with pytest.raises(NoMarketDataError, match="no as-filed accession or vintage"):
+        query("AAPL", as_of_date="2024-11-01")
+    fetch.assert_not_called()
 
 
-def test_historical_statements_filter_and_explain_restatement_risk(monkeypatch):
-    filings = [filing("2023-07-01", "2023-08-04"),
-               filing("2024-09-28", "2024-11-01", "10-K")]
-    monkeypatch.setattr(av, "_filings", lambda ticker: filings)
-    payload = {"symbol": "AAPL", "quarterlyReports": [
-        {"fiscalDateEnding": "2023-06-30", "totalRevenue": "100"},
-        {"fiscalDateEnding": "2024-09-30", "totalRevenue": "200"},
-        {"fiscalDateEnding": "2024-03-31", "totalRevenue": "300"}],
-        "annualReports": [{"fiscalDateEnding": "2024-09-30", "totalRevenue": "400"}]}
-    monkeypatch.setattr(av, "_make_api_request", lambda *args: json.dumps(payload))
-    result = json.loads(av.get_income_statement("AAPL", as_of_date="2024-11-01"))
-    assert [r["totalRevenue"] for r in result["quarterlyReports"]] == ["100"]
-    assert result["annualReports"] == []
-    assert result["quarterlyReports"][0]["secPeriodGapDays"] == 1
-    assert "restatements" in result["historicalDataNotice"]
-    after = json.loads(av.get_income_statement("AAPL", as_of_date="2024-11-02"))
-    assert len(after["quarterlyReports"]) == 2 and len(after["annualReports"]) == 1
+def test_undated_alpha_vantage_statement_retains_live_behavior(monkeypatch):
+    fetch = Mock(return_value={"quarterlyReports": []})
+    monkeypatch.setattr(av, "_make_api_request", fetch)
+    assert av.get_income_statement("AAPL") == {"quarterlyReports": []}
 
 
-def test_ambiguous_and_duplicate_mappings_are_excluded():
-    rows = [{"fiscalDateEnding": "2023-06-30"}]
-    two = [filing("2023-06-29", "2023-08-01"), filing("2023-07-01", "2023-08-02")]
-    assert av._map_reports(rows, two, date(2024, 1, 1), False) == []
-    assert av._map_reports(rows + [{"fiscalDateEnding": "2023-07-01"}], two[1:], date(2024, 1, 1), False) == []
-
-
-def test_sec_unavailable_does_not_fetch_unfiltered_data(monkeypatch):
-    monkeypatch.setattr(av, "_filings", lambda ticker: (_ for _ in ()).throw(VendorUnavailableError("SEC down")))
-    monkeypatch.setattr(av, "_make_api_request", lambda *a: pytest.fail("must not fetch"))
-    with pytest.raises(VendorUnavailableError):
-        av.get_cashflow("AAPL", as_of_date="2024-01-01")
-
-
-def test_no_matched_reports_raises_for_fallback(monkeypatch):
-    monkeypatch.setattr(av, "_filings", lambda ticker: [])
-    monkeypatch.setattr(av, "_make_api_request", lambda *a: '{"quarterlyReports": []}')
-    with pytest.raises(NoMarketDataError):
-        av.get_balance_sheet("AAPL", as_of_date="2024-01-01")
-
-
-def test_loads_older_submissions(monkeypatch):
-    from tradingagents.dataflows.vendors import sec_edgar
-    monkeypatch.setattr(sec_edgar, "cik_for", lambda ticker: "0000320193")
-    block = {"form": ["10-Q"], "reportDate": ["2023-07-01"],
-             "filingDate": ["2023-08-04"], "accessionNumber": ["x"]}
-    monkeypatch.setattr(sec_edgar, "_cached_json", lambda url, name:
-                        block if "-submissions-" in url else {"filings": {"recent": {k: [] for k in block},
-                            "files": [{"name": "CIK0000320193-submissions-001.json"}]}})
-    assert av._filings("AAPL")[0]["end"] == date(2023, 7, 1)
+def test_dated_statement_falls_back_to_sec_when_configured(monkeypatch):
+    monkeypatch.setattr(router, "get_vendor", lambda *args: "alpha_vantage,sec_edgar")
+    sec = Mock(return_value="As-filed SEC data")
+    monkeypatch.setitem(router.VENDOR_METHODS["get_income_statement"], "sec_edgar", sec)
+    assert router.route_to_vendor("get_income_statement", "AAPL", "quarterly", "2024-11-01") == "As-filed SEC data"
+    sec.assert_called_once_with("AAPL", "quarterly", "2024-11-01")

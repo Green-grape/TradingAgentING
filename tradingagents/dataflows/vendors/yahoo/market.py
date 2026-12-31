@@ -129,8 +129,7 @@ def get_stock_stats_indicators_window(
         ),
         "atr": (
             "ATR: Averages true range to measure volatility. "
-            "Usage: Set stop-loss levels and adjust position sizes based on current market volatility. "
-            "Tips: It's a reactive measure, so use it as part of a broader risk management strategy."
+            "Usage: Compare recent volatility with its historical range and discuss forecast uncertainty."
         ),
         # Volume-Based Indicators
         "vwma": (

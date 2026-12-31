@@ -1,19 +1,29 @@
-"""Point-in-time rules shared by every dated path: data is served as of the run's date.
-
-- ``as_of`` / ``as_of_window`` clamp a date or window the model asks for to the
-  trade date, so no tool reaches a vendor with a later one, and always hand it
-  over as ``YYYY-MM-DD``: vendors compare dates as text.
-- ``in_window`` trims dated items (news, StockTwits, Reddit) to the analysis
-  window: timestamps normalized to UTC, the upper bound exclusive at midnight
-  after ``end``, and an undated item kept only when the window reaches the
-  present, since a backtest cannot prove it is not from the future (#1126, #1220).
-- ``coverage_gap`` reports a window a feed cannot reach as unavailable, not empty.
-- ``withhold_live_profile`` withholds present-day snapshots from historical runs.
-"""
+"""Shared calendar-date boundaries for point-in-time data tools."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+NEW_YORK = ZoneInfo("America/New_York")
+
+
+def ny_day_start(day: date) -> datetime:
+    """Midnight at the start of a New York calendar day, represented in UTC."""
+    return datetime.combine(day, time.min, NEW_YORK).astimezone(UTC)
+
+
+def ny_date(stamp: datetime) -> date:
+    return to_utc(stamp).astimezone(NEW_YORK).date()
+
+
+def information_date(state) -> str:
+    return state.get("information_cutoff_date") or state["trade_date"]
+
+
+def available_information_date(state) -> str:
+    """A live run can only query the portion of its policy window observed so far."""
+    return min(information_date(state), get_current_date())
 
 
 def to_utc(dt: datetime) -> datetime:
@@ -22,19 +32,13 @@ def to_utc(dt: datetime) -> datetime:
 
 
 def in_window(pub_dt: datetime | None, start_dt: datetime, end_dt: datetime) -> bool:
-    """Whether an item belongs in the half-open window ``[start, end + 1 day)``.
-
-    ``pub_dt`` None means undated: kept only when the window reaches the present.
-    """
-    end = to_utc(end_dt)
-    if pub_dt is not None:
-        return to_utc(start_dt) <= to_utc(pub_dt) < end + timedelta(days=1)
-    return end >= datetime.now(UTC) - timedelta(days=1)
+    """Compare publication time by its New York date. Undated items are ineligible."""
+    return pub_dt is not None and start_dt.date() <= ny_date(pub_dt) <= end_dt.date()
 
 
 def get_current_date() -> str:
     """Today's date, YYYY-MM-DD."""
-    return date.today().strftime("%Y-%m-%d")
+    return datetime.now(NEW_YORK).date().isoformat()
 
 
 def is_historical(run_date) -> bool:
@@ -60,9 +64,9 @@ def coverage_gap(
     """
     now = datetime.now(UTC)
     oldest = min((to_utc(d) for d in dates if d is not None), default=now)
-    if datetime.strptime(end_date, "%Y-%m-%d").date() > now.date():
+    if date.fromisoformat(end_date) > ny_date(now):
         reason = "the window extends past today"
-    elif oldest.date() > datetime.strptime(start_date, "%Y-%m-%d").date():
+    elif ny_date(oldest) > date.fromisoformat(start_date):
         reason = "it only serves recent items"
     else:
         return None

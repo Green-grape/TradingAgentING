@@ -46,10 +46,16 @@ class AgentState(MessagesState):
     company_of_interest: Annotated[str, "Company that we are interested in trading"]
     asset_type: Annotated[str, "Asset type under analysis such as stock or crypto"]
     instrument_context: Annotated[str, "Deterministic ticker identity resolved at run start"]
-    trade_date: Annotated[str, "The analysis date; data is served as of it"]
+    trade_date: Annotated[str, "Analysis trading session"]
+    entry_date: Annotated[str, "Next trading session; execution at the adjusted open"]
+    information_cutoff_date: Annotated[str, "Last eligible public-information date in America/New_York, inclusive"]
+    exit_date: Annotated[str, "Execution horizon endpoint at that session's adjusted open"]
+    market_data_end_date: Annotated[str, "Last completed trading session before entry"]
+    forecast_horizon: Annotated[int, "Positive trading-session count from adjusted entry open to exit open"]
+    mode: Annotated[str, "Configured graph mode"]
 
     # research step
-    sec_earnings: Annotated[str, "Official SEC earnings release available at the start of the analysis date"]
+    sec_earnings: Annotated[str, "Official SEC earnings release public by the information cutoff"]
     market_report: Annotated[str, "Report from the Market Analyst"]
     sentiment_report: Annotated[str, "Report from the Sentiment Analyst"]
     news_report: Annotated[str, "Report from the News Analyst on company and world news"]
@@ -67,10 +73,10 @@ class AgentState(MessagesState):
     risk_debate_state: Annotated[
         RiskDebateState, "Current state of the debate on evaluating risk"
     ]
-    final_trade_decision: Annotated[str, "Final decision from the Portfolio Manager"]
-    final_target_weight: Annotated[float | None, "PM target signed exposure as a fraction of equity"]
-    final_probability_up: Annotated[float | None, "PM probability of a positive five-session return"]
-    final_rating: Annotated[str, "The Portfolio Manager's 5-tier rating, or REVIEW when it has none"]
+    final_trade_decision: Annotated[str, "Final output of the configured decision node"]
+    final_target_weight: Annotated[float | None, "Final target signed exposure as a fraction of equity"]
+    final_probability_up: Annotated[float | None, "Final probability of a strictly positive forecast-horizon return"]
+    final_rating: Annotated[str, "Final 5-tier rating, or REVIEW when unavailable"]
     past_context: Annotated[str, "Memory log context for the Portfolio Manager (same-ticker decisions + cross-ticker lessons), written by the Memory Log step"]
     memory_note: Annotated[str, "What the Memory Log step could not settle or read this run, for the report; empty when all went well"]
     portfolio_context: Annotated[str, "Caller-supplied holdings and cash, rendered at run start; empty when not provided"]

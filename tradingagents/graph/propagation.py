@@ -1,6 +1,7 @@
 from typing import Any
 
 from tradingagents.agents.state import InvestDebateState, RiskDebateState
+from tradingagents.forecast import DEFAULT_FORECAST_HORIZON, ForecastDates, GraphMode, resolve_forecast_dates, validate_forecast_horizon
 
 
 class Propagator:
@@ -18,6 +19,10 @@ class Propagator:
         past_context: str = "",
         instrument_context: str = "",
         portfolio_context: str = "",
+        *,
+        forecast_horizon: int = DEFAULT_FORECAST_HORIZON,
+        mode: GraphMode = GraphMode.FULL,
+        forecast_dates: ForecastDates | None = None,
     ) -> dict[str, Any]:
         """Create the initial state for the agent graph.
 
@@ -27,12 +32,19 @@ class Propagator:
         fall back to ticker-only context via
         ``get_instrument_context_from_state``.
         """
+        trade_date = str(trade_date)
+        forecast_horizon = validate_forecast_horizon(forecast_horizon)
+        dates = forecast_dates or resolve_forecast_dates(company_name, trade_date, forecast_horizon, asset_type)
+        if dates.trade_date != trade_date:
+            raise ValueError("Forecast schedule does not match the analysis date")
         return {
             "messages": [("human", company_name)],
             "company_of_interest": company_name,
             "asset_type": asset_type,
             "instrument_context": instrument_context,
-            "trade_date": str(trade_date),
+            **dates.state_fields(),
+            "forecast_horizon": forecast_horizon,
+            "mode": GraphMode(mode).value,
             "past_context": past_context,
             "memory_note": "",
             "portfolio_context": portfolio_context,
@@ -62,6 +74,7 @@ class Propagator:
             "fundamentals_report": "",
             "sentiment_report": "",
             "news_report": "",
+            "trader_investment_plan": "",
         }
 
     def get_graph_args(self, callbacks: list | None = None) -> dict[str, Any]:

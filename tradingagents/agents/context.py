@@ -5,13 +5,14 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from tradingagents.dataflows.date_window import is_historical
+from tradingagents.dataflows.date_window import get_current_date, information_date, is_historical
 from tradingagents.dataflows.vendors.yahoo.fundamentals import get_company_profile
+from tradingagents.forecast import DEFAULT_FORECAST_HORIZON
 
 logger = logging.getLogger(__name__)
 
 
-def get_language_instruction() -> str:
+def get_language_instruction(*, decision_labels: str = "") -> str:
     """Return a prompt instruction for the configured output language.
 
     Returns empty string when English (default), so no extra tokens are used.
@@ -24,14 +25,10 @@ def get_language_instruction() -> str:
     lang = get_config().get("output_language", "English")
     if lang.strip().lower() == "english":
         return ""
-    # The labelled lines are read by the program, so they keep their English
-    # label and value: a translated rating line leaves the reader prose to
-    # search, where a negated rating ("not a Sell") reads as the call (#1435).
-    return (
-        f" Write your entire response in {lang}, except the labelled lines the format"
-        f" asks for (the \"**Rating**:\" line, \"FINAL TRANSACTION PROPOSAL:\"):"
-        f" keep their label and value in English, exactly as specified."
-    )
+    instruction = f" Write your entire response in {lang}."
+    if decision_labels:
+        instruction += f" Keep {decision_labels} labels and enumerated values in English as specified."
+    return instruction
 
 
 def opponent_argument_or_opening(text: str, opponent: str) -> str:
@@ -213,6 +210,43 @@ def get_portfolio_context_from_state(state: Mapping[str, Any]) -> str:
         return context
     return (
         "Portfolio context: not provided. You do not know the caller's current "
-        "holdings or cash, so do not assume a flat book; give direction and "
-        "sizing guidance in terms the caller can apply to their own position."
+        "holdings or cash. Treat current exposure as unknown."
     )
+
+
+EVIDENCE_ONLY = (
+    " Report evidence and its implications for the forecast. Do not issue a Rating, "
+    "Buy/Hold/Sell recommendation, order, entry price, price target, stop-loss, "
+    "take-profit or target position weight."
+)
+
+
+def get_forecast_context_from_state(state: Mapping[str, Any]) -> str:
+    trade_date = state.get("trade_date", "unavailable")
+    cutoff = information_date(state) if "trade_date" in state or "information_cutoff_date" in state else "unavailable"
+    horizon = state.get("forecast_horizon", DEFAULT_FORECAST_HORIZON)
+    market_date = state.get("market_data_end_date", trade_date)
+    entry = state.get("entry_date", "unavailable")
+    exit_date = state.get("exit_date", "unavailable")
+    coverage = ""
+    if cutoff != "unavailable" and cutoff >= get_current_date():
+        coverage = " The cutoff is a policy limit. Data for today and any later eligible day may be incomplete."
+
+    return f"""
+## Forecast Objective
+
+- Analysis date: {trade_date}
+- Information cutoff: {cutoff} (inclusive, America/New_York)
+- Last eligible completed price session: {market_date}
+- Entry: {entry} at the adjusted open
+- Exit: {exit_date} at the adjusted open
+- Forecast horizon: {horizon} trading days from entry
+- Target: Whether the asset's adjusted open-to-open return is strictly positive
+
+Use evidence made public on or before the information cutoff, including
+after-hours and non-trading days within that limit. Exclude information first
+made public on the entry date or later. End publication-based tool queries on
+the information cutoff date and price/indicator queries on the last eligible
+price session. Use the supplied entry and exit dates without recalculating
+them. Use only sourced information available within the specified window.{coverage}
+"""

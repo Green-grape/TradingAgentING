@@ -224,6 +224,18 @@ def _group(name: str, values_html: str) -> str:
 def _run_details(final_state: dict, settings: dict | None) -> list[tuple[str, str]]:
     """The run details as (label, value HTML); every value from the run is escaped."""
     details = [("Generated", escape(datetime.now().strftime("%Y-%m-%d %H:%M")))]
+    if final_state.get("mode"):
+        details.append(("Graph mode", _fields([final_state["mode"]])))
+    if final_state.get("forecast_horizon"):
+        details.append(("Forecast horizon", _fields([f"{final_state['forecast_horizon']} trading days"])))
+    for key, label in (
+        ("information_cutoff_date", "Information cutoff (inclusive, America/New_York)"),
+        ("market_data_end_date", "Latest eligible completed price session"),
+        ("entry_date", "Entry date (adjusted open)"),
+        ("exit_date", "Exit date (adjusted open)"),
+    ):
+        if final_state.get(key):
+            details.append((label, _fields([final_state[key]])))
     if settings:
         s = settings.get
         for tier in ("deep", "quick"):

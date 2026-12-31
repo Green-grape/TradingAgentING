@@ -2505,6 +2505,6 @@ def load_overview(ticker: str, cutoff: date) -> Overview:
 
 
 def get_fundamentals(ticker: str, as_of_date: str | None = None) -> str:
-    cutoff = overview_cutoff(as_of_date)
-    result = load_overview(ticker, cutoff)
-    return json.dumps({"AsOf": cutoff.isoformat(), **result.values, "Sources": result.sources})
+    as_of = overview_cutoff(as_of_date)
+    result = load_overview(ticker, as_of + timedelta(days=1))
+    return json.dumps({"AsOf": as_of.isoformat(), **result.values, "Sources": result.sources})

@@ -248,3 +248,8 @@ reports/
 /AAPL_income_statement.json
 /_workspace/
 /y/
+
+docs
+test_codes
+*.md
+*.zipstocktwits_data.zip

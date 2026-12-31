@@ -33,8 +33,10 @@ def test_yahoo_withholds_statements_from_a_past_run_without_asking(statement):
                                        alpha_vantage.get_income_statement])
 def test_alpha_vantage_withholds_statements_from_a_past_run_without_asking(statement):
     with mock.patch.object(alpha_vantage, "_make_api_request", side_effect=AssertionError("requested")):
-        out = statement("IBM", "quarterly", PAST)
-    assert "withheld" in out and PAST in out
+        from tradingagents.dataflows.errors import NoMarketDataError
+
+        with pytest.raises(NoMarketDataError, match=PAST):
+            statement("IBM", "quarterly", PAST)
 
 
 @pytest.mark.unit
