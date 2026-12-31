@@ -217,6 +217,41 @@ At start-up the interactive CLI mentions a newer release and notices from Tauric
 
 A saved report also includes `complete_report.html`, the report as one page with its sections listed beside the text, for reading in a browser, on a phone or in print. Answering the save question at the prompt also asks about the page and can open it in your browser; `--no-html` skips it, and so does `ta.save_reports(state, "NVDA", html=False)` from Python.
 
+### US V20 agent research
+
+Screen the frozen US universe or inspect a role prompt offline after installation.
+
+```bash
+tradingagents v20
+tradingagents v20 --prompt MU --role bear
+tradingagents v20 --date 2026-10-30 --prompt STAA --role fundamentals
+tradingagents v20 --backtest
+```
+
+The screen defaults to December 30, 2026. Only exact bundled signal dates are accepted.
+The historical replay covers November 2 through December 30, 2026. It carries the October 30
+book into the first fill. Both monthly rebalances use the next session's close, charge 10 bp
+on each side of net traded value and include terminal liquidation. The replay prints monthly
+returns, cumulative return, maximum drawdown and annualized daily Sharpe at a zero risk-free rate.
+There are only 41 return observations. See the [input notes](tradingagents/v20/data/README.md).
+
+For agent review, use the project's provider settings. The existing [.env.example](.env.example)
+selects OpenRouter. Keep `OPENROUTER_API_KEY` in the environment or an ignored local `.env`.
+Verify the selected model IDs for your account. To run all 12 roles on a single name, use
+`tradingagents v20 --review MU`. To request **40 billable graph runs** across the two monthly
+books, use `tradingagents v20 --backtest --review all`. These actions use model and data services.
+
+Each role receives the [V20 thesis and role-specific questions](tradingagents/v20/prompts.py)
+along with one dated stock's evidence. This includes supplier and customer relationships
+by SEC identifier, dated customer growth and capex signals, and explicit gaps. The static
+December network is excluded from both historical reviews.
+Reports under `results_dir/v20/<date>` distinguish reference weights from independent agent
+targets. The offline replay measures V20 alone. With `--backtest --review all`, the additional
+Agent column measures the portfolio manager's retain, reduce or veto decisions. Each signed
+target is clipped to the range from zero to the V20 weight. Unused capital stays in cash at
+zero interest. Both portfolios start with the same carry and use the same fill and cost rules.
+Missing structured decisions stop the run. No broker connection or orders are involved.
+
 ### Markets and tickers
 
 TradingAgents works with any market Yahoo Finance covers, using the exchange-suffixed ticker. Company identity and the alpha benchmark resolve automatically per market.
