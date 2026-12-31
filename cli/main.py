@@ -117,7 +117,7 @@ def analyze(
 
 @app.command()
 def us_strategy(
-    strategy: str = typer.Argument("v20", help="v20, v20-ggroup or v17b1"),
+    strategy: str = typer.Argument("v20", help="v20, v17b1, v20-ggroup, v20-ggroup25 or v17b1-ggroup25"),
     date: str | None = typer.Option(None, "--date", help="Exact signal date, YYYY-MM-DD"),
     ticker: str | None = typer.Option(None, "--ticker", help="Run one selected stock through the LLM"),
     preview: bool = typer.Option(False, "--preview", help="Show analyst prompts offline"),
