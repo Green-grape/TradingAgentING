@@ -116,6 +116,25 @@ def analyze(
 
 
 @app.command()
+def us_fund(
+    strategy: str = typer.Argument("v20", help="v20 or v17b1, GGROUP 25"),
+    saved: str | None = typer.Option(None, "--saved", help="One offline portfolio JSON"),
+    output: str | None = typer.Option(None, "--live-output", help="New directory for a paid simulation"),
+    no_reasoning: bool = typer.Option(False, "--no-reasoning", help="Disable optional reasoning on OpenRouter"),
+):
+    """Compare A–E offline by default. No broker connection or order placement."""
+    from tradingagents.strategies.fund_replay import run
+
+    try:
+        run(
+            strategy, {**DEFAULT_CONFIG, "openrouter_no_reasoning": no_reasoning},
+            output=output, saved=saved, emit=typer.echo,
+        )
+    except (OSError, ValueError, KeyError) as exc:
+        raise typer.BadParameter(str(exc)) from None
+
+
+@app.command()
 def us_strategy(
     strategy: str = typer.Argument("v20", help="v20, v17b1, v20-ggroup, v20-ggroup25 or v17b1-ggroup25"),
     date: str | None = typer.Option(None, "--date", help="Exact signal date, YYYY-MM-DD"),
@@ -126,6 +145,7 @@ def us_strategy(
     forecast_horizon: int | None = typer.Option(None, "--forecast-horizon", min=1),
     baseline: bool = typer.Option(False, "--baseline", help="Replay the two rule-based books offline"),
     backtest: str | None = typer.Option(None, "--backtest", help="Review every selected name and save to a new CSV"),
+    allocation: str = typer.Option("auto", "--allocation", help="auto, review, bounded or legacy sizing for US forecasts"),
     forecasts: str | None = typer.Option(None, "--forecasts", help="Replay a saved forecast CSV offline"),
 ):
     """Screen dated US books offline or run a forecast with bundled evidence."""
@@ -135,7 +155,7 @@ def us_strategy(
         run(
             strategy, {**DEFAULT_CONFIG, "openrouter_no_reasoning": no_reasoning},
             day=date, ticker=ticker, preview=preview, mode=mode,
-            horizon=forecast_horizon, baseline=baseline, backtest=backtest, forecasts=forecasts, emit=typer.echo,
+            horizon=forecast_horizon, baseline=baseline, backtest=backtest, forecasts=forecasts, allocation=allocation, emit=typer.echo,
         )
     except (OSError, ValueError, KeyError) as exc:
         raise typer.BadParameter(str(exc)) from None
