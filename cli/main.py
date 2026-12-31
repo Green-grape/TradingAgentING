@@ -116,6 +116,20 @@ def analyze(
 
 
 @app.command()
+def us_momentum(
+    saved: str | None = typer.Option(None, "--saved", help="Saved two-date JSON or JSON.GZ"),
+    output: str | None = typer.Option(None, "--live-output", help="New paid run or resume directory"),
+):
+    """Score the GGROUP earnings ranking. Offline unless --live-output is specified."""
+    from tradingagents.strategies.pulse import run
+
+    try:
+        run(DEFAULT_CONFIG, saved=saved, output=output, emit=typer.echo)
+    except (OSError, ValueError, KeyError) as exc:
+        raise typer.BadParameter(str(exc)) from None
+
+
+@app.command()
 def us_event(
     strategy: str = typer.Argument("v20", help="v20 or v17b1, GGROUP 25"),
     saved: str | None = typer.Option(None, "--saved", help="Saved forecast JSONL or JSONL.GZ"),
