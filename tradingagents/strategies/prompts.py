@@ -61,7 +61,7 @@ def brief(strategy, row):
     """Only include named, signal-time fields. Neither holdings nor target weights enter here."""
     if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,14}", row.ticker):
         raise ValueError("Invalid strategy ticker")
-    if strategy == "v20":
+    if strategy in ("v20", "v20-ggroup"):
         method = V20
         facts = (
             f"수요 {row.D:.2f}/100, 매출 전망 {row.sales:+.2%}, 선행계정 {_number(row.lead, '+.4f')}, "
@@ -91,6 +91,10 @@ def brief(strategy, row):
         "자료에 없는 최신 뉴스, 실적 발표일과 수치를 보충하지 않는다. "
         "지정된 예측 기간 안에 가격을 움직일 근거와 반증을 함께 검토한다."
     )
+    if strategy == "v20-ggroup":
+        from .ggroup import extra_evidence
+
+        evidence += extra_evidence(row.ticker, row.date)
     return Brief(strategy, row.ticker, row.date, evidence)
 
 

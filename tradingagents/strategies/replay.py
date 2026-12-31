@@ -6,10 +6,10 @@ import pandas as pd
 from tradingagents.forecast import resolve_forecast_dates
 from tradingagents.weight_backtest import TargetWeight, simulate
 
-from . import v17b1, v20
+from . import ggroup, v17b1, v20
 from .v20 import _read
 
-STRATEGIES = {"v20": v20, "v17b1": v17b1}
+STRATEGIES = {"v20": v20, "v17b1": v17b1, "v20-ggroup": ggroup}
 HORIZON = 20
 WINDOWS = (("2026-10-30", "2026-11-02", "2026-12-01"), ("2026-11-30", "2026-12-01", "2026-12-30"))
 
@@ -29,6 +29,10 @@ def evaluate(strategy, decisions=None):
     if decisions is not None and set(decisions) != expected:
         raise ValueError("Provide one forecast for every dated selection")
     frames = _read("adjusted.csv.gz")
+    if strategy == "v20-ggroup":
+        frames = pd.concat([frames, _read("ggroup-adjusted.csv.gz")], ignore_index=True)
+    if frames.duplicated(["ticker", "date"]).any():
+        raise ValueError("Duplicate observation in adjusted prices")
     prices = {
         symbol: group.set_index("date").sort_index() for symbol, group in frames.groupby("ticker")
     }
@@ -36,7 +40,8 @@ def evaluate(strategy, decisions=None):
     start_value = 1.0
     benchmarks = prices["SPY"].loc[WINDOWS[0][1] : WINDOWS[-1][2]].index
     for book, (day, entry, end) in zip(books, WINDOWS, strict=True):
-        if not book.date.eq(day).all() or len(book) != 20 or book.ticker.nunique() != 20:
+        size = ggroup.COUNTS[day] if strategy == "v20-ggroup" else 20
+        if not book.date.eq(day).all() or len(book) != size or book.ticker.nunique() != size:
             raise ValueError("Mismatched monthly book")
         dates = resolve_forecast_dates("SPY", day, HORIZON)
         if (entry, end) != (dates.entry_date, dates.exit_date):
@@ -83,6 +88,24 @@ def evaluate(strategy, decisions=None):
         if series.isna().any() or not series.gt(0).all():
             raise ValueError(f"Missing benchmark opens for {ticker}")
         nav[ticker] = series / series.iat[0]
+    if strategy == "v20-ggroup":
+        members = _read("ggroup.csv").ticker
+        panel = pd.DataFrame({ticker: prices[ticker].Open for ticker in members}).loc[nav.index]
+        if (
+            panel.shape != (41, 25)
+            or not np.isfinite(panel).all().all()
+            or not panel.gt(0).all().all()
+        ):
+            raise ValueError("Incomplete GGROUP benchmark")
+        # Reset to 4% per member at the same two opens as the strategy.
+        relative = []
+        capital = 1.0
+        for _, entry, end in WINDOWS:
+            window = panel.loc[entry:end]
+            path = capital * (window / window.iloc[0]).mean(axis=1)
+            relative.append(path.iloc[1:] if relative else path)
+            capital = path.iloc[-1]
+        nav["GGROUP25"] = pd.concat(relative)
     return pd.DataFrame(records), nav
 
 

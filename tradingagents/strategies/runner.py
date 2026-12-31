@@ -43,9 +43,11 @@ def collect(strategy, mode, config, output, emit):
         writer.writerow(
             ["strategy", "mode", "horizon", "date", "ticker", "probability_up", "weight"]
         )
-        for book in STRATEGIES[strategy].books():
+        books = list(STRATEGIES[strategy].books())
+        total = sum(map(len, books))
+        for book in books:
             for _, row in book.iterrows():
-                emit(f"{len(decisions) + 1}/40  {row.date}  {row.ticker}")
+                emit(f"{len(decisions) + 1}/{total}  {row.date}  {row.ticker}")
                 target, _ = review(brief(strategy, row), config, mode=mode, horizon=HORIZON)
                 decisions[row.date, row.ticker] = target
                 writer.writerow(
@@ -78,7 +80,7 @@ def run(
     emit=print,
 ):
     if strategy not in STRATEGIES:
-        raise ValueError("Choose v20 or v17b1")
+        raise ValueError("Choose v20, v20-ggroup or v17b1")
     mode = GraphMode(mode)
     count = sum([baseline, backtest is not None, forecasts is not None])
     if count:
@@ -101,7 +103,7 @@ def run(
     if not ticker:
         if preview or horizon is not None:
             raise ValueError("Specify --ticker for a single forecast")
-        fields = ["date", "ticker", "bm", "D" if strategy == "v20" else "score", "weight"]
+        fields = ["date", "ticker", "bm", "score" if strategy == "v17b1" else "D", "weight"]
         emit(book[fields].to_string(index=False))
         return
     match = book[book.ticker == ticker.upper()]

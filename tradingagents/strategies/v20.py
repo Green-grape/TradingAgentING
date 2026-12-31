@@ -48,7 +48,7 @@ def demand(frame):
     return x.loc[ok].copy()
 
 
-def _choose(pool, prior):
+def _choose(pool, prior, *, allow_cash=False):
     ranked = pool[pool.liquid.eq(1)].sort_values(["D", "issuer"], ascending=[False, True])
     keep = ranked.head(40)
     keep = keep[keep.issuer.isin(prior)]
@@ -61,9 +61,11 @@ def _choose(pool, prior):
         sic[row.sic] += 1
         end[row.end] += 1
         if len(selected) == 20:
-            picks = pool.loc[selected].copy()
-            picks["retained"] = picks.index.isin(keep.index)
-            return picks
+            break
+    if len(selected) == 20 or (allow_cash and selected):
+        picks = pool.loc[selected].copy()
+        picks["retained"] = picks.index.isin(keep.index)
+        return picks
     raise ValueError("Fewer than 20 eligible names after liquidity and group limits")
 
 
@@ -106,7 +108,7 @@ def _fill(raw, limits, groups, initial=None, frozen=None):
     return weights
 
 
-def _allocate(picks, caps, edges):
+def _allocate(picks, caps, edges, *, allow_cash=False):
     # Tilt inverse volatility by valuation checks, sector strength and risk-peer upside.
     flags = picks.MRD.eq(0).astype(int) + picks.passB.eq(0).astype(int)
     raw = 0.5**flags * 0.75**picks.quality / picks.vol.clip(0.16, 0.65).fillna(0.65)
@@ -115,7 +117,7 @@ def _allocate(picks, caps, edges):
     raw *= 1 - 0.50 * picks.danger.rank(pct=True)
     band = picks.band.to_numpy(int)
     budget = _bounded(caps, 1, 0.10 * np.bincount(band, minlength=4))
-    base = np.zeros(20)
+    base = np.zeros(len(picks))
     for bucket in np.unique(band):
         mask = band == bucket
         base[mask] = _bounded(raw.to_numpy()[mask], budget[bucket], np.full(mask.sum(), 0.10))
@@ -123,7 +125,7 @@ def _allocate(picks, caps, edges):
     limits = np.where(picks.quality.eq(1) | picks.matched.eq(0), 0.05, 0.08)
     groups = [pd.factorize(picks[field])[0] for field in ("bm", "end")]
     weights = _fill(base, limits, groups)
-    if weights.sum() < 1 - 1e-9:
+    if not allow_cash and weights.sum() < 1 - 1e-9:
         # Overlapping caps may block proportional filling. Use the frozen projection.
         from scipy.optimize import minimize
 
@@ -148,14 +150,14 @@ def _allocate(picks, caps, edges):
 
     # A named customer's indirect exposure is capped at 1% of the whole book.
     exposures = {}
-    penalty = np.zeros(20)
+    penalty = np.zeros(len(picks))
     positions = {ticker: k for k, ticker in enumerate(picks.ticker)}
     for edge in edges.itertuples():
         if edge.ticker not in positions:
             continue
         i = positions[edge.ticker]
         share = edge.pct / 100
-        exposures.setdefault(edge.buyer, np.zeros(20))[i] = share
+        exposures.setdefault(edge.buyer, np.zeros(len(picks)))[i] = share
         penalty[i] += 0.5 * share * (share + edge.severity)
     if exposures:
         matrix = np.stack(list(exposures.values()))
@@ -171,7 +173,9 @@ def _allocate(picks, caps, edges):
         ).any():
             raise ValueError("Group cap exceeded")
     if (
-        not np.isclose(weights.sum(), 1, rtol=0, atol=1e-8)
+        (not allow_cash and not np.isclose(weights.sum(), 1, rtol=0, atol=1e-8))
+        or not np.isfinite(weights).all()
+        or weights.sum() > 1 + 1e-8
         or (weights <= 0).any()
         or (weights > limits + 1e-8).any()
     ):
@@ -179,7 +183,7 @@ def _allocate(picks, caps, edges):
     return weights
 
 
-def select(pool, caps, edges, prior=()):
+def select(pool, caps, edges, prior=(), *, allow_cash=False):
     """Select from a single eligible vintage. Rank risk peers before liquidity."""
     pool = pool.reset_index(drop=True)
     caps = np.asarray(caps, dtype=float)
@@ -219,10 +223,10 @@ def select(pool, caps, edges, prior=()):
     pool["danger"] = (pool.pdown252 + pool.pdown504) / 2
     decile = ((pool.danger.rank(pct=True) - 1e-8) * 10).astype(int)
     pool["neutral"] = pool.B.groupby(decile).rank(pct=True)
-    picks = _choose(pool, prior)
-    picks["weight"] = _allocate(picks, caps, edges)
+    picks = _choose(pool, prior, allow_cash=allow_cash)
+    picks["weight"] = _allocate(picks, caps, edges, allow_cash=allow_cash)
     picks = picks.sort_values(["D", "issuer"], ascending=[False, True]).reset_index(drop=True)
-    picks["rank"] = np.arange(1, 21)
+    picks["rank"] = np.arange(1, len(picks) + 1)
     return picks
 
 
