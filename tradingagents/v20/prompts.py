@@ -5,6 +5,7 @@ import re
 import pandas as pd
 
 from .strategy import SNAPSHOT
+from .supply_chain import supply_evidence
 
 THESIS = """US V20 | Test whether customer demand can reach this issuer's cash flow before expectations adjust.
 Use evidence available by the signal close. Identify the observation date and source for material claims.
@@ -71,7 +72,8 @@ ROLES = {
     "portfolio": (
         "Decide independently. In the investment thesis say whether to keep, reduce or reject "
         "the V20 allocation, explain any deviation, and name a falsifying KPI. Put your own "
-        "proposed weight in target_weight. Flag any breach of the long-only reference limits. "
+        "proposed portfolio fraction in target_weight. For the historical review the simulator caps "
+        "each target at its reference weight, floors it at zero and leaves any reduction in cash. "
         "Do not claim that this single-name opinion rebalances the 20-name book."
     ),
 }
@@ -111,7 +113,7 @@ def signal_for(row):
         "date": row.date,
         "ticker": row.ticker,
         "weight": float(row.weight),
-        "evidence": evidence,
+        "evidence": evidence + "\n" + supply_evidence(row.issuer, row.date),
     }
 
 

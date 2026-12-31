@@ -26,7 +26,7 @@ def review(signal, config, *, graph_factory=None):
     ticker = signal["ticker"]
     state, rating = graph.propagate(ticker, signal["date"])
     path = graph.save_reports(state, ticker)
-    return rating, comparison(signal, state.get("final_target_weight")), path
+    return rating, state.get("final_target_weight"), path
 
 
 def run(day=None, *, backtest=False, preview=None, agent=None, role="portfolio", config=None):
@@ -40,6 +40,7 @@ def run(day=None, *, backtest=False, preview=None, agent=None, role="portfolio",
             raise ValueError("--backtest covers November and December 2026")
         from .replay import metrics, monthly, replay
 
+        decisions = {}
         if agent:
             # Finish dated reviews before reading any realized returns.
             if config is None:
@@ -49,10 +50,18 @@ def run(day=None, *, backtest=False, preview=None, agent=None, role="portfolio",
             for book in books():
                 for _, row in book.iterrows():
                     signal = signal_for(row)
-                    rating, weights, report = review(signal, config)
+                    rating, target, report = review(signal, config)
+                    if target is None:
+                        raise ValueError(f"No structured target for {row.ticker} on {row.date}")
+                    decisions[row.date, row.ticker] = target
+                    weights = comparison(signal, target)
                     print(f"{row.date} {row.ticker} | {rating} | {weights} | {report}", flush=True)
         nav = replay()
-        print("V20 reference | 2026-11-02 to 2026-12-30 | 41 sessions | 10 bp one-way")
+        if agent:
+            nav["Agent"] = replay(decisions=decisions)["Agent"]
+        print(
+            "V20 reference and benchmarks | 2026-11-02 to 2026-12-30 | 41 sessions | 10 bp one-way"
+        )
         print(monthly(nav).to_string(float_format="{:+.2%}".format))
         print(metrics(nav).to_string(float_format="{:.6f}".format))
         return
@@ -84,5 +93,6 @@ def run(day=None, *, backtest=False, preview=None, agent=None, role="portfolio",
         from tradingagents.default_config import DEFAULT_CONFIG
 
         config = DEFAULT_CONFIG
-    rating, weights, report = review(signal, config)
+    rating, target, report = review(signal, config)
+    weights = comparison(signal, target)
     print(f"{ticker} | {rating}\n{weights}\nReport {report}")

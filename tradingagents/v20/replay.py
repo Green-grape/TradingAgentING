@@ -6,12 +6,24 @@ import pandas as pd
 from .strategy import _read, books
 
 
-def replay(fee=0.001):
+def replay(fee=0.001, *, decisions=None):
     """Rebuild the frozen book at next-session closes with one-way net trade costs."""
     if not 0 <= fee < 0.5:
         raise ValueError("Invalid one-way fee")
     # Fix every selection first. Outcome coverage must never influence selection.
     portfolios = list(books())
+    if decisions is not None:
+        expected = {(r.date, r.ticker) for p in portfolios for r in p.itertuples()}
+        if set(decisions) != expected:
+            raise ValueError("Expected exactly one agent decision per dated selection")
+        for picks in portfolios:
+            weights = np.asarray(
+                [decisions[r.date, r.ticker] for r in picks.itertuples()], dtype=float
+            )
+            if not np.isfinite(weights).all() or (np.abs(weights) > 1).any():
+                raise ValueError("Missing or invalid agent target_weight")
+            # A veto or reduction stays in cash. No increase can break a V20 cap.
+            picks["weight"] = np.clip(weights, 0, picks.weight.to_numpy())
     paths = _read("held-paths.csv.gz").set_index(["date", "issuer"], verify_integrity=True)
     result = _read("benchmarks.csv").set_index("date", verify_integrity=True)
     calendar = result.index
@@ -55,13 +67,14 @@ def replay(fee=0.001):
         movement *= np.where(sold[:, None] & (days >= exit_day[:, None]), 1 - fee, 1)
         target = picks.set_index("issuer").weight
         turnover = target.sub(previous, fill_value=0).abs().sum()
-        values = movement.T @ target.to_numpy()
+        cash = max(0.0, 1.0 - target.sum()) if decisions is not None else 0.0
+        values = movement.T @ target.to_numpy() + cash
         nav[entry : stop + 1] = nav[entry] * (1 - fee * turnover) * values
         previous = (target * movement[:, -1] / values[-1]).where(~sold, 0)
     if next_entry != len(nav) - 1:
         raise ValueError("Missing final V20 window")
     nav[-1] *= 1 - fee * previous.sum()
-    result.insert(0, "V20", nav)
+    result.insert(0, "V20" if decisions is None else "Agent", nav)
     result.index = pd.to_datetime(calendar)
     return result
 
