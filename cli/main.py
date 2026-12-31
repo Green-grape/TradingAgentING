@@ -117,7 +117,7 @@ def analyze(
 
 @app.command()
 def us_strategy(
-    strategy: str = typer.Argument("v20", help="v20 or v17b1"),
+    strategy: str = typer.Argument("v20", help="v20, v20-ggroup or v17b1"),
     date: str | None = typer.Option(None, "--date", help="Exact signal date, YYYY-MM-DD"),
     ticker: str | None = typer.Option(None, "--ticker", help="Run one selected stock through the LLM"),
     preview: bool = typer.Option(False, "--preview", help="Show analyst prompts offline"),
@@ -125,7 +125,7 @@ def us_strategy(
     no_reasoning: bool = typer.Option(False, "--no-reasoning", help="Disable optional reasoning on OpenRouter"),
     forecast_horizon: int | None = typer.Option(None, "--forecast-horizon", min=1),
     baseline: bool = typer.Option(False, "--baseline", help="Replay the two rule-based books offline"),
-    backtest: str | None = typer.Option(None, "--backtest", help="Run 40 LLM reviews and save to a new CSV"),
+    backtest: str | None = typer.Option(None, "--backtest", help="Review every selected name and save to a new CSV"),
     forecasts: str | None = typer.Option(None, "--forecasts", help="Replay a saved forecast CSV offline"),
 ):
     """Screen dated US books offline or run a forecast with bundled evidence."""
