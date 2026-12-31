@@ -117,14 +117,19 @@ def analyze(
 
 @app.command()
 def us_momentum(
+    revision: bool = typer.Option(
+        False, "--revision", help="Use dated EPS revisions and earnings calendar"
+    ),
     saved: str | None = typer.Option(None, "--saved", help="Saved two-date JSON or JSON.GZ"),
-    output: str | None = typer.Option(None, "--live-output", help="New paid run or resume directory"),
+    output: str | None = typer.Option(
+        None, "--live-output", help="New paid run or resume directory"
+    ),
 ):
     """Score the GGROUP earnings ranking. Offline unless --live-output is specified."""
     from tradingagents.strategies.pulse import run
 
     try:
-        run(DEFAULT_CONFIG, saved=saved, output=output, emit=typer.echo)
+        run(DEFAULT_CONFIG, saved=saved, output=output, emit=typer.echo, revision=revision)
     except (OSError, ValueError, KeyError) as exc:
         raise typer.BadParameter(str(exc)) from None
 
