@@ -77,6 +77,13 @@ def test_strategy_graph_uses_only_bundled_evidence(strategy, mode, monkeypatch, 
     monkeypatch.setattr(setup, "_analyst_graph", forbidden)
     model = ScriptedModel(structured=True)
     monkeypatch.setattr(trading_graph, "create_tier_client", lambda *a, **kw: _Client(model))
+    from tradingagents.strategies.research import EvidenceForecast
+
+    monkeypatch.setitem(
+        STRUCTURED,
+        EvidenceForecast,
+        EvidenceForecast(**STRUCTURED[schemas.ResearchForecast].model_dump(), review_code="NONE"),
+    )
     pm = schemas.PortfolioDecision
     monkeypatch.setitem(STRUCTURED, pm, STRUCTURED[pm].model_copy(update={"target_weight": 0.25}))
     row = next((v20 if strategy == "v20" else v17b1).books()).iloc[0]
@@ -112,7 +119,7 @@ def test_adjusted_open_books(name, total):
 
 def test_csv_round_trip_and_no_open_before_decisions(monkeypatch, tmp_path):
     from tradingagents.strategies import replay, runner
-    from tradingagents.weight_backtest import TargetWeight
+    from tradingagents.strategies.research import ReviewedTarget
 
     reviewed = []
     read = replay._read
@@ -124,7 +131,7 @@ def test_csv_round_trip_and_no_open_before_decisions(monkeypatch, tmp_path):
     def fake(evidence, config, *, mode, horizon):
         assert horizon == 20 and mode == "research"
         reviewed.append((evidence.date, evidence.ticker))
-        return TargetWeight(weight=-1, probability_up=0, reason="Test"), None
+        return ReviewedTarget(weight=-1, probability_up=0, reason="Test"), None
 
     monkeypatch.setattr(replay, "_read", check)
     monkeypatch.setattr(runner, "review", fake)
@@ -133,11 +140,11 @@ def test_csv_round_trip_and_no_open_before_decisions(monkeypatch, tmp_path):
     runner.run("v20", {}, backtest=csv_path, emit=messages.append)
     assert len(set(reviewed)) == 40
     decisions = runner.read_forecasts(csv_path, "v20", "research")
-    detail, nav = replay.evaluate("v20", decisions)
+    detail, nav = replay.evaluate("v20", decisions, allocation="legacy")
     assert nav.portfolio.eq(1).all() and detail.exposure.eq(0).all()
     assert (detail.signed_sleeve_return + detail.asset_return).abs().max() < 1e-9
     runner.run("v20", {}, forecasts=csv_path, emit=messages.append)
-    assert messages[-3] == messages[-1] and len(reviewed) == 40
+    assert messages[-4] == messages[-1] and len(reviewed) == 40
     with pytest.raises(FileExistsError):
         runner.run("v20", {}, backtest=csv_path)
     with pytest.raises(ValueError, match="Wrong"):
@@ -271,6 +278,7 @@ def test_forecast_panel_and_position_gates(name, counts):
 
 @pytest.mark.parametrize("name", ["v20-ggroup25", "v17b1-ggroup25"])
 def test_ggroup25_recorded_evidence(name):
+    from tradingagents.strategies.prompts import archived_brief
     from tradingagents.strategies.replay import STRATEGIES, evaluate
     from tradingagents.strategies.runner import read_forecasts
 
@@ -279,7 +287,7 @@ def test_ggroup25_recorded_evidence(name):
     assert len(saved) == 50 and saved.calls.sum() == 250
     for frame in STRATEGIES[name].books():
         for _, row in frame.iterrows():
-            digest = hashlib.sha256(brief(name, row).evidence.encode()).hexdigest()
+            digest = hashlib.sha256(archived_brief(name, row).evidence.encode()).hexdigest()
             assert digest == saved.loc[(row.date, row.ticker), "evidence_sha"]
     decisions = read_forecasts(path, name, "research")
     rows, nav = evaluate(name, decisions)
@@ -287,7 +295,9 @@ def test_ggroup25_recorded_evidence(name):
     assert (rows.exposure <= rows.reference).all()
     assert rows.groupby("date").ticker.nunique().eq(25).all()
     assert nav.GGROUP25.iloc[-1] == pytest.approx(0.986732, abs=1e-6)
-    expected = (1.000587579, 1.000295641) if name == "v20-ggroup25" else (0.999940034, 0.9997837301924547)
+    expected = (
+        (1.000587579, 1.000295641) if name == "v20-ggroup25" else (0.999940034, 0.9997837301924547)
+    )
     assert (nav.portfolio.iloc[-1], nav.agent25.iloc[-1]) == pytest.approx(expected, abs=1e-8)
     decisions.pop(next(iter(decisions)))
     with pytest.raises(ValueError, match="one forecast"):
