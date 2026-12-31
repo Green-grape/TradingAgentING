@@ -95,13 +95,21 @@ def unique(pairs):
     return dict(pairs)
 
 
-def fingerprint(text):
+def fingerprint(text, *, revision=False):
+    if revision:
+        from .revision_inputs import BRIEF as brief
+
+        return digest(compact([MODEL, brief, JOBS, text]))
     return digest(compact([MODEL, BRIEF, JOBS, text]))
 
 
-def graph(llm, day, folder):
-    text = packet(day)
-    key = fingerprint(text)
+def graph(llm, day, folder, *, revision=False):
+    if revision:
+        from .revision_inputs import BRIEF as brief, packet as build
+    else:
+        brief, build = BRIEF, packet
+    text = build(day)
+    key = fingerprint(text, revision=revision)
     workflow = StateGraph(State)
 
     def node(role):
@@ -113,7 +121,7 @@ def graph(llm, day, folder):
                     raise ValueError("Input mismatch")
                 return {role: saved["answer"]}
             context = compact({k: state[k] for k in JOBS if k in state})
-            question = "\n".join([BRIEF, text, context, JOBS[role]])
+            question = "\n".join([brief, text, context, JOBS[role]])
             correction = ""
             for trial in range(3):
                 answer = llm.invoke(question + correction)
@@ -154,7 +162,7 @@ def graph(llm, day, folder):
     return {"date": day, "hash": key, "model": MODEL, **workflow.compile().invoke({})}
 
 
-def live(config, folder, callbacks=None):
+def live(config, folder, callbacks=None, *, revision=False):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     config = {
@@ -172,8 +180,8 @@ def live(config, folder, callbacks=None):
         "llm_max_retries": 1,
     }
     api = client(config, "deep", callbacks)
-    records = [graph(api, day, folder) for day in DATES]
-    forecasts(records)
+    records = [graph(api, day, folder, revision=revision) for day in DATES]
+    forecasts(records, revision=revision)
     out = folder / "forecasts.json"
     if not out.exists():
         out.write_text(compact(records), encoding="utf8")
@@ -182,7 +190,11 @@ def live(config, folder, callbacks=None):
     return out
 
 
-def forecasts(records):
+def forecasts(records, *, revision=False):
+    if revision:
+        from .revision_inputs import coherent, packet as build, priors as bases
+    else:
+        build, bases = packet, priors
     if [r["date"] for r in records] != list(DATES):
         raise ValueError("Missing or duplicated dates")
     parts = []
@@ -190,18 +202,20 @@ def forecasts(records):
         day = r["date"]
         if (
             r["model"] != MODEL
-            or r["hash"] != fingerprint(packet(day))
+            or r["hash"] != fingerprint(build(day), revision=revision)
             or not all(isinstance(r[k], str) and r[k].strip() for k in ("industry", "earnings"))
         ):
             raise ValueError("Archive inputs differ")
         obj = validate(r["manager"])
-        base = priors(day)
+        base = bases(day)
         delta = pd.DataFrame([obj[t][0] for t in SYMBOLS], index=SYMBOLS, columns=TARGETS) / 100
         up = delta.top5.clip(lower=0)
         down = -delta.top5.clip(upper=0)
         common = min(up.sum(), down.sum())
         delta["top5"] = common * (up / max(1e-12, up.sum()) - down / max(1e-12, down.sum()))
         p = base + delta
+        if revision:
+            p = coherent(p.clip(lower=0, upper=1))
         if (
             not (p.ge(0) & p.le(1)).all().all()
             or (p.ge10 > p.ge5).any()
@@ -217,7 +231,11 @@ def forecasts(records):
     return pd.concat(parts, ignore_index=True)
 
 
-def archive(path=None):
-    file = Path(path) if path else DATA / "pulse-forecasts.json.gz"
+def archive(path=None, *, revision=False):
+    file = (
+        Path(path)
+        if path
+        else DATA / ("revision-forecasts.json.gz" if revision else "pulse-forecasts.json.gz")
+    )
     with (gzip.open if file.suffix == ".gz" else open)(file, "rt", encoding="utf8") as f:
-        return forecasts(json.load(f, object_pairs_hook=unique))
+        return forecasts(json.load(f, object_pairs_hook=unique), revision=revision)

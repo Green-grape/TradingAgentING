@@ -24,7 +24,7 @@ def order(g):
     ).ticker.tolist()
 
 
-def choose(df):
+def choose(df, *, revision=False):
     """Freeze every weight before loading evaluation prices."""
     members = _read("pulse-members.csv").set_index("ticker").loc[SYMBOLS]
     ten = members.index[members.nonfinancial10.eq(1)].tolist()
@@ -71,8 +71,14 @@ def choose(df):
         equal("equal35", SYMBOLS, 0.35, False)
         # An executable base-rate-only diagnostic with no arbitrary tie-breaking.
         cond = p.prior_beat_ew
-        group = cond.index[cond.eq(cond.max())].tolist()
-        equal("prior_strong", group, 0.35, False)
+        if revision:
+            edge = cond.nlargest(7).min()
+            share = cond.gt(edge).astype(float)
+            share[cond == edge] = (7 - share.sum()) / cond.eq(edge).sum()
+            add("python7", (share[share > 0] * 0.05).to_dict())
+        else:
+            group = cond.index[cond.eq(cond.max())].tolist()
+            equal("prior_strong", group, 0.35, False)
         equal("agent13", [s for s in ranked if s in thirteen][:7], 0.35)
         equal("equal13_35", thirteen, 0.35)
         t = [s for s in ranked if s in ten]
@@ -341,13 +347,27 @@ def prior_portfolios(books):
         books[strategy + "_rank7"] = by_signal
 
 
-def evaluate(df):
-    books = choose(df)
+def evaluate(df, *, revision=False):
+    books = choose(df, revision=revision)
+    if revision:
+        original = choose(archive())
+        for key in ("agent7", "agent7_fractional", "v20_sizing", "v20_sizing35", "prior_strong"):
+            books["old_" + key] = original[key]
     prior_portfolios(books)
     opens = price_panel().Open.unstack("ticker").sort_index()
     obs, score, rank = scoring(df, opens)
     summary, nav = performance(books, opens)
-    strong, ties = controls(df, books, opens)
+    # The high/low split is defined by the original two-level momentum prior.
+    if revision:
+        from .pulse_inputs import priors
+
+        comparison = df.copy()
+        for day in DATES:
+            mask = df.date.eq(day)
+            comparison.loc[mask, "prior_beat_ew"] = df.loc[mask, "ticker"].map(priors(day).beat_ew)
+    else:
+        comparison = df
+    strong, ties = controls(comparison, books, opens)
     closes = price_panel().Close.unstack("ticker").sort_index()
     sub = {k: books[k] for k in ["agent13", "equal13_35", "jpf1", "agent10_swap", "equal10_35"]}
     secondary, _ = performance(sub, closes)
@@ -368,12 +388,12 @@ def evaluate(df):
     }
 
 
-def run(config, *, output=None, saved=None, emit=print):
+def run(config, *, output=None, saved=None, emit=print, revision=False):
     if output and saved:
         raise ValueError("Use one input mode")
     if output:
-        saved = live(config, output)
-    tables = evaluate(archive(saved))
+        saved = live(config, output, revision=revision)
+    tables = evaluate(archive(saved, revision=revision), revision=revision)
     for name, table in tables.items():
         if name not in ("stocks", "gross_nav", "weights"):
             emit(name)
