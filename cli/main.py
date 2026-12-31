@@ -116,6 +116,32 @@ def analyze(
 
 
 @app.command()
+def us_strategy(
+    strategy: str = typer.Argument("v20", help="v20 or v17b1"),
+    date: str | None = typer.Option(None, "--date", help="Exact signal date, YYYY-MM-DD"),
+    ticker: str | None = typer.Option(None, "--ticker", help="Run one selected stock through the LLM"),
+    preview: bool = typer.Option(False, "--preview", help="Show analyst prompts offline"),
+    mode: Annotated[GraphMode, typer.Option("--mode")] = GraphMode.RESEARCH,
+    no_reasoning: bool = typer.Option(False, "--no-reasoning", help="Disable optional reasoning on OpenRouter"),
+    forecast_horizon: int | None = typer.Option(None, "--forecast-horizon", min=1),
+    baseline: bool = typer.Option(False, "--baseline", help="Replay the two rule-based books offline"),
+    backtest: str | None = typer.Option(None, "--backtest", help="Run 40 LLM reviews and save to a new CSV"),
+    forecasts: str | None = typer.Option(None, "--forecasts", help="Replay a saved forecast CSV offline"),
+):
+    """Screen dated US books offline or run a forecast with bundled evidence."""
+    from tradingagents.strategies.runner import run
+
+    try:
+        run(
+            strategy, {**DEFAULT_CONFIG, "openrouter_no_reasoning": no_reasoning},
+            day=date, ticker=ticker, preview=preview, mode=mode,
+            horizon=forecast_horizon, baseline=baseline, backtest=backtest, forecasts=forecasts, emit=typer.echo,
+        )
+    except (OSError, ValueError, KeyError) as exc:
+        raise typer.BadParameter(str(exc)) from None
+
+
+@app.command()
 def weight_backtest(
     ticker: str = typer.Argument(..., help="Single stock ticker, e.g. AAPL"),
     start: str = typer.Option(..., "--start", help="Start date for the first analysis, YYYY-MM-DD"),
