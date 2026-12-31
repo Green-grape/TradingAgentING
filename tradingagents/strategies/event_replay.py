@@ -84,7 +84,8 @@ def decisions(frame):
 def scores(y, p):
     n = int(y.sum())
     m = len(y) - n
-    auc = ((p.rank() * y).sum() - n * (n + 1) / 2) / (n * m) if m * n else np.nan
+    # Equal decimal means can differ by one floating-point rounding unit.
+    auc = ((p.round(12).rank() * y).sum() - n * (n + 1) / 2) / (n * m) if m * n else np.nan
     return {
         "brier": ((p - y) ** 2).mean(),
         "hits": int(((p - 0.5) * (2 * y - 1) > 0).sum()),
@@ -124,6 +125,7 @@ def compare(key, draws):
             validate="one_to_one",
         )
         detail["method"] = method
+        detail["probability_up"] = detail.probability_up.astype(float)
         detail["y"] = (detail.asset_return > 0).astype(int)
         detail["loss"] = (detail.probability_up - detail.y) ** 2 if book is not None else np.nan
         if method != "event":
@@ -202,7 +204,10 @@ def run(strategy, config, *, saved=None, output=None, emit=print):
         raise ValueError("Choose v20 or v17b1 and only one input mode")
     if output is not None:
         saved = live(key, config, output)
+    from .event_diagnostics import diagnostics
+
     summary, detail, nav = compare(key, archive(key, saved))
+    tables = diagnostics(strategy, detail)
     if output is not None:
         for label, frame in [("summary", summary), ("holdings", detail), ("nav", nav)]:
             frame.to_csv(Path(output) / f"{label}.csv", index=label != "holdings")
@@ -211,3 +216,8 @@ def run(strategy, config, *, saved=None, output=None, emit=print):
         "event = 3-draw mean with the previous review allocation. Only the 20-session outcome is mature."
     )
     emit(f"GGROUP25 {nav.GGROUP25.iloc[-1] - 1:+.4%}. Prior is a forecast-only comparator.")
+    for name, table in tables.items():
+        emit(name)
+        emit(table.to_string(index=False, float_format=lambda v: f"{v:.6f}"))
+        if output is not None:
+            table.to_csv(Path(output) / f"{name}.csv", index=False)
