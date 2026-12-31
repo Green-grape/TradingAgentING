@@ -13,7 +13,7 @@ SNAPSHOT_CAPS = np.array(
 )
 
 
-def _choose(frame, prior):
+def _choose(frame, prior, *, allow_cash=False):
     frame = frame.assign(score=75 * frame.dRank + 25 * frame.aRank)
     order = frame.sort_values(["score", "issuer"], ascending=[False, True])
     keep = order.head(40)
@@ -31,6 +31,8 @@ def _choose(frame, prior):
             counts[row.sic] = counts.get(row.sic, 0) + 1
             if len(selected) == 20:
                 return order.loc[selected].copy()
+    if selected and allow_cash:
+        return order.loc[selected].copy()
     raise ValueError("Insufficient V17B.1 candidates")
 
 

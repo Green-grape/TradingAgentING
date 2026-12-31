@@ -7,9 +7,16 @@ from tradingagents.forecast import resolve_forecast_dates
 from tradingagents.weight_backtest import TargetWeight, simulate
 
 from . import ggroup, v17b1, v20
+from .ggroup25 import Experiment
 from .v20 import _read
 
-STRATEGIES = {"v20": v20, "v17b1": v17b1, "v20-ggroup": ggroup}
+STRATEGIES = {
+    "v20": v20,
+    "v17b1": v17b1,
+    "v20-ggroup": ggroup,
+    "v20-ggroup25": Experiment("v20"),
+    "v17b1-ggroup25": Experiment("v17b1"),
+}
 HORIZON = 20
 WINDOWS = (("2026-10-30", "2026-11-02", "2026-12-01"), ("2026-11-30", "2026-12-01", "2026-12-30"))
 
@@ -29,7 +36,7 @@ def evaluate(strategy, decisions=None):
     if decisions is not None and set(decisions) != expected:
         raise ValueError("Provide one forecast for every dated selection")
     frames = _read("adjusted.csv.gz")
-    if strategy == "v20-ggroup":
+    if "-ggroup" in strategy:
         frames = pd.concat([frames, _read("ggroup-adjusted.csv.gz")], ignore_index=True)
     if frames.duplicated(["ticker", "date"]).any():
         raise ValueError("Duplicate observation in adjusted prices")
@@ -40,7 +47,11 @@ def evaluate(strategy, decisions=None):
     start_value = 1.0
     benchmarks = prices["SPY"].loc[WINDOWS[0][1] : WINDOWS[-1][2]].index
     for book, (day, entry, end) in zip(books, WINDOWS, strict=True):
-        size = ggroup.COUNTS[day] if strategy == "v20-ggroup" else 20
+        size = (
+            ggroup.COUNTS[day]
+            if strategy == "v20-ggroup"
+            else (25 if strategy.endswith("-ggroup25") else 20)
+        )
         if not book.date.eq(day).all() or len(book) != size or book.ticker.nunique() != size:
             raise ValueError("Mismatched monthly book")
         dates = resolve_forecast_dates("SPY", day, HORIZON)
@@ -88,7 +99,7 @@ def evaluate(strategy, decisions=None):
         if series.isna().any() or not series.gt(0).all():
             raise ValueError(f"Missing benchmark opens for {ticker}")
         nav[ticker] = series / series.iat[0]
-    if strategy == "v20-ggroup":
+    if "-ggroup" in strategy:
         members = _read("ggroup.csv").ticker
         panel = pd.DataFrame({ticker: prices[ticker].Open for ticker in members}).loc[nav.index]
         if (
@@ -106,6 +117,19 @@ def evaluate(strategy, decisions=None):
             relative.append(path.iloc[1:] if relative else path)
             capital = path.iloc[-1]
         nav["GGROUP25"] = pd.concat(relative)
+        if strategy.endswith("-ggroup25") and decisions is not None:
+            # Counterfactual: remove eligibility and allocation effects, keep the same forecasts.
+            weights = pd.DataFrame(records).pivot(
+                index="date", columns="ticker", values="signed_weight"
+            ).clip(lower=0) / len(members)
+            paths = []
+            capital = 1.0
+            for day, entry, end in WINDOWS:
+                window = panel.loc[entry:end]
+                path = capital * (1 + (window / window.iloc[0] - 1) @ weights.loc[day])
+                paths.append(path.iloc[1:] if paths else path)
+                capital = path.iloc[-1]
+            nav["agent25"] = pd.concat(paths)
     return pd.DataFrame(records), nav
 
 

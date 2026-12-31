@@ -80,7 +80,7 @@ def run(
     emit=print,
 ):
     if strategy not in STRATEGIES:
-        raise ValueError("Choose v20, v20-ggroup or v17b1")
+        raise ValueError("Choose v20, v17b1, v20-ggroup, v20-ggroup25 or v17b1-ggroup25")
     mode = GraphMode(mode)
     count = sum([baseline, backtest is not None, forecasts is not None])
     if count:
@@ -103,7 +103,13 @@ def run(
     if not ticker:
         if preview or horizon is not None:
             raise ValueError("Specify --ticker for a single forecast")
-        fields = ["date", "ticker", "bm", "score" if strategy == "v17b1" else "D", "weight"]
+        fields = [
+            "date",
+            "ticker",
+            "bm",
+            "score" if strategy.startswith("v17b1") else "D",
+            "weight",
+        ]
         emit(book[fields].to_string(index=False))
         return
     match = book[book.ticker == ticker.upper()]

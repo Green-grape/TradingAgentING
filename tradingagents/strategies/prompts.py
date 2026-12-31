@@ -61,16 +61,26 @@ def brief(strategy, row):
     """Only include named, signal-time fields. Neither holdings nor target weights enter here."""
     if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,14}", row.ticker):
         raise ValueError("Invalid strategy ticker")
-    if strategy in ("v20", "v20-ggroup"):
+    expanded = strategy in ("v20-ggroup25", "v17b1-ggroup25")
+    if strategy in ("v20", "v20-ggroup", "v20-ggroup25"):
         method = V20
+        if expanded:
+            method = (
+                V20.split("매출 전망이 양수")[0]
+                + "이 표본에는 편입 조건 미달 기업도 있다. 매출 전망 양수, 고객 강도 0.5 초과 "
+                "또는 선행계정 양수, 관측 EPS 수정 -2% 이상, 20일 수익률 -10% 초과를 점검한다. "
+                "장기 하락 위험은 단기 방향 확률과 구분한다."
+            )
         facts = (
             f"수요 {row.D:.2f}/100, 매출 전망 {row.sales:+.2%}, 선행계정 {_number(row.lead, '+.4f')}, "
             f"업종 강도 {row.A:.3f}, 역산가치 통과 {bool(row.MRD)}, 하방 통과 {bool(row.passB)}, "
             f"252/504거래일 -30% 도달 추정 {row.pdown252:.1%}/{row.pdown504:.1%}."
         )
-        if "customer" in row:
+        if expanded:
+            facts += f" 고객 강도 {row.customer:.3f}."
+        elif "customer" in row:
             facts += f" 고객 강도 {row.customer:.3f}, 업종 상태 {row.stage}."
-    elif strategy == "v17b1":
+    elif strategy in ("v17b1", "v17b1-ggroup25"):
         method = V17B1
         facts = (
             f"수요 백분위 {row.dRank:.2%}, 65일 초과수익 백분위 {row.aRank:.2%}, "
@@ -91,7 +101,23 @@ def brief(strategy, row):
         "자료에 없는 최신 뉴스, 실적 발표일과 수치를 보충하지 않는다. "
         "지정된 예측 기간 안에 가격을 움직일 근거와 반증을 함께 검토한다."
     )
-    if strategy == "v20-ggroup":
+    if expanded:
+        evidence += (
+            f"\n재무 기준일 {row.period}, 공시 {row.filed}. 편입과 관계없이 방향을 예측한다. "
+            "미관측 EPS와 미확인 고객은 긍정 증거로 세지 않는다."
+        )
+        if row.extended:
+            evidence += (
+                " 원래 추정 표본 밖의 기업이다. 공시와 업종별 선행계정으로 보완한 "
+                "확장 점수는 불확실성이 높다. 과거의 거래 관계는 주문을 보장하지 않는다."
+                f" 매출 또는 영업수익 TTM 증가 {row.dy1:+.2%}, "
+                f"증가율 변화 {row.accel * 100:+.2f}%p, 주된 보완 입력 {row.driver}."
+            )
+            if row.method == "equity":
+                evidence += " 금융·보험·리츠는 보통주 순이익과 자기자본 기반 가치 대용치를 썼다."
+            if row.ticker == "BRK.A":
+                evidence += " 가격은 A주, EPS 변화율 관측 시 동일 발행사 B주를 참조했다."
+    if strategy == "v20-ggroup" or expanded:
         from .ggroup import extra_evidence
 
         evidence += extra_evidence(row.ticker, row.date)
