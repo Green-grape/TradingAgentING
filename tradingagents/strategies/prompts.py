@@ -57,7 +57,7 @@ def _number(value, fmt):
     return "미관측" if pd.isna(value) else format(value, fmt)
 
 
-def brief(strategy, row):
+def archived_brief(strategy, row):
     """Only include named, signal-time fields. Neither holdings nor target weights enter here."""
     if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,14}", row.ticker):
         raise ValueError("Invalid strategy ticker")
@@ -122,6 +122,54 @@ def brief(strategy, row):
 
         evidence += extra_evidence(row.ticker, row.date)
     return Brief(strategy, row.ticker, row.date, evidence)
+
+
+def brief(strategy, row):
+    """Translate rules to observations before debate. Never expose eligibility or weights."""
+    from .research import customer_strength, evidence
+
+    old = archived_brief(strategy, row)
+    facts = old.evidence[old.evidence.index(f"{row.date} | {row.ticker} | CIK ") :]
+    if strategy.startswith("v17b1"):
+        method = (
+            "V17B.1 · 65거래일 QQQ 대비 예상 초과수익 순위와 수요 순위를 결합한다. "
+            "각 순위는 클수록 우수하다. 아래 두 계수는 곱셈용 가중치다. "
+            "백분위 통과 기준, 매수 조건 또는 가격 선반영 지표로 해석하지 않는다. "
+            f"점수 = 0.75 × {100 * row.dRank:.2f} + 0.25 × {100 * row.aRank:.2f} = "
+            f"{75 * row.dRank + 25 * row.aRank:.2f}/100. "
+            "역산가치와 스트레스 검사는 위험관리 자료다. 장기 가치와 단기 확률을 분리한다."
+        )
+    else:
+        customer = customer_strength(row)
+        either = customer > 0.50 or (pd.notna(row.lead) and row.lead > 0)
+        method = (
+            "V20 · 고객 수요가 선행계정과 실적 기대로 전이되는지 확인한다. "
+            "수요 배점은 고객 25, 매출 20, 선행계정 15, EPS 15, 가속 10, 확산 10, 모멘텀 5다. "
+            "고객 강도 > 0.5 또는 선행계정 > 0 중 하나만 충족해도 이 항목은 충족한다. "
+            f"고객 강도 {customer:.4f}. 이 항목의 계산 결과는 {'충족' if either else '미충족'}이다. "
+            "업종 강도나 가치평가에 별도 편입 문턱을 만들지 않는다. 장기 장벽 확률은 단기 확률과 다르다."
+        )
+    checks = evidence(row)
+    allowed = "\n".join(f"{code} | {desc}" for code, desc in checks.items()) or "신규 근거 없음"
+    rules = (
+        "코드에서 계산한 조건을 재정의하지 않는다. 동일한 자료를 여러 역할이 반복해도 한 번만 센다. "
+        "목표는 지정 기간의 절대 상승 확률이다. 관측된 가격 반응, 수요와 이익의 전이, "
+        "공시 후 추가 가격 반응의 근거와 반증을 구분한다. "
+        "단기 촉매·뉴스·감성·실적 일정의 부재는 하락 근거가 아니다. "
+        "확인되지 않은 정보는 미상이다. 지지와 반박의 크기를 비교하되 근거 없이 확률을 과장하지 않는다. "
+        "토론은 역할마다 핵심 근거와 반증만 8문장 이내로 기술한다. "
+        "최종 검토에서는 아래 허용 목록에 있는 새 관측 중 수요 가설에 유의미한 것 하나만 "
+        "review_code에 기록하고 날짜와 수치, 전이 경로를 설명한다. "
+        "단순 점수·기존 위험 신호·검증 불가·판단 유보는 NONE이다. "
+        "CASH_COVER와 BUYER_UP은 지지, CASH_GAP과 BUYER_DOWN은 반증 후보이다. "
+        "코드 선택과 상승 확률은 별도로 판단한다."
+    )
+    return Brief(
+        strategy,
+        row.ticker,
+        row.date,
+        f"{method}\n{facts}\n{rules}\n허용 목록 · NONE 또는 다음 관측\n{allowed}",
+    )
 
 
 def analyst_prompt(state, role):

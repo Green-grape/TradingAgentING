@@ -9,6 +9,7 @@ from tradingagents.portfolio import PortfolioContext
 from tradingagents.weight_backtest import TargetWeight
 
 from .prompts import bundled_analyst
+from .research import EvidenceForecast, ReviewedTarget
 
 
 class StrategyGraph(TradingAgentsGraph):
@@ -36,6 +37,7 @@ class StrategyGraph(TradingAgentsGraph):
             config=settings,
             callbacks=callbacks,
             analyst_factory=bundled_analyst,
+            research_forecast=EvidenceForecast,
         )
 
         if settings.get("openrouter_no_reasoning"):
@@ -72,9 +74,13 @@ def review(evidence, config, *, mode=GraphMode.RESEARCH, horizon=20, callbacks=N
     )
     if rating == "REVIEW" or state.get("final_target_weight") is None:
         raise ValueError(f"No structured decision for {evidence.ticker} on {evidence.date}")
-    target = TargetWeight(
-        weight=state["final_target_weight"],
-        probability_up=state.get("final_probability_up"),
-        reason=state["final_trade_decision"],
-    )
+    fields = {
+        "weight": state["final_target_weight"],
+        "probability_up": state.get("final_probability_up"),
+        "reason": state["final_trade_decision"],
+    }
+    if graph.mode is GraphMode.RESEARCH:
+        target = ReviewedTarget(**fields, review_code=state["review_code"])
+    else:
+        target = TargetWeight(**fields)
     return target, graph.save_reports(state, evidence.ticker)

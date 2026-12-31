@@ -9,8 +9,10 @@ from tradingagents.graph.propagation import Propagator
 from tradingagents.weight_backtest import TargetWeight
 
 from .agent import review
+from .allocation import POLICIES
 from .prompts import TASKS, analyst_prompt, brief
 from .replay import HORIZON, STRATEGIES, evaluate, metrics
+from .research import ReviewedTarget
 
 
 def read_forecasts(path, strategy, mode):
@@ -31,7 +33,13 @@ def read_forecasts(path, strategy, mode):
                 p is None or not math.isclose(weight, probability_to_weight(p), abs_tol=1e-10)
             ):
                 raise ValueError("Invalid research forecast weight")
-            decisions[key] = TargetWeight(weight=weight, probability_up=p, reason="Saved forecast")
+            fields = {"weight": weight, "probability_up": p, "reason": "Saved forecast"}
+            if "review_code" in row:
+                if mode != GraphMode.RESEARCH:
+                    raise ValueError("Reviews require research mode")
+                decisions[key] = ReviewedTarget(**fields, review_code=row["review_code"])
+            else:
+                decisions[key] = TargetWeight(**fields)
     return decisions
 
 
@@ -42,6 +50,7 @@ def collect(strategy, mode, config, output, emit):
         writer = csv.writer(stream)
         writer.writerow(
             ["strategy", "mode", "horizon", "date", "ticker", "probability_up", "weight"]
+            + (["review_code"] if mode == GraphMode.RESEARCH else [])
         )
         books = list(STRATEGIES[strategy].books())
         total = sum(map(len, books))
@@ -59,6 +68,7 @@ def collect(strategy, mode, config, output, emit):
                         row.ticker,
                         target.probability_up,
                         target.weight,
+                        *([target.review_code] if mode == GraphMode.RESEARCH else []),
                     ]
                 )
                 stream.flush()
@@ -77,12 +87,19 @@ def run(
     baseline=False,
     backtest=None,
     forecasts=None,
+    allocation="auto",
     emit=print,
 ):
     if strategy not in STRATEGIES:
         raise ValueError("Choose v20, v17b1, v20-ggroup, v20-ggroup25 or v17b1-ggroup25")
     mode = GraphMode(mode)
     count = sum([baseline, backtest is not None, forecasts is not None])
+    if allocation not in POLICIES:
+        raise ValueError(f"Choose one of {POLICIES}")
+    if allocation != "auto" and (
+        not count or baseline or (mode == GraphMode.FULL and allocation != "legacy")
+    ):
+        raise ValueError("Choose an allocation for a compatible forecast replay")
     if count:
         if count != 1 or ticker or day or preview or horizon not in (None, HORIZON):
             raise ValueError(
@@ -93,7 +110,8 @@ def run(
             decisions = read_forecasts(forecasts, strategy, mode)
         elif backtest is not None:
             decisions = collect(strategy, mode, config, backtest, emit)
-        detail, nav = evaluate(strategy, decisions)
+        detail, nav = evaluate(strategy, decisions, allocation=allocation)
+        emit(f"Allocation = {detail.allocation.iat[0]}")
         emit(detail.groupby("date").exposure.sum().to_string())
         emit(metrics(nav).to_string(float_format=lambda x: f"{x:.6f}"))
         return

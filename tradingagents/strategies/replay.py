@@ -7,6 +7,7 @@ from tradingagents.forecast import resolve_forecast_dates
 from tradingagents.weight_backtest import TargetWeight, simulate
 
 from . import ggroup, v17b1, v20
+from .allocation import allocate, resolve_policy
 from .ggroup25 import Experiment
 from .v20 import _read
 
@@ -29,12 +30,13 @@ def _sleeve(prices, day, entry, exit_day, target):
     return value - 1, rows[1]["realized_return"]
 
 
-def evaluate(strategy, decisions=None):
+def evaluate(strategy, decisions=None, *, allocation="auto"):
     """Combine exact-date model outputs only after the last forecast is fixed."""
     books = list(STRATEGIES[strategy].books())
     expected = {(row.date, row.ticker) for book in books for row in book.itertuples()}
     if decisions is not None and set(decisions) != expected:
         raise ValueError("Provide one forecast for every dated selection")
+    policy = resolve_policy(decisions, allocation)
     frames = _read("adjusted.csv.gz")
     if "-ggroup" in strategy:
         frames = pd.concat([frames, _read("ggroup-adjusted.csv.gz")], ignore_index=True)
@@ -61,17 +63,18 @@ def evaluate(strategy, decisions=None):
         if len(index) != HORIZON + 1:
             raise ValueError("Incomplete trading calendar")
         curve = pd.Series(1.0, index=index)
-        for row in book.itertuples():
-            target = (
-                TargetWeight(weight=1, reason="Reference")
-                if decisions is None
-                else TargetWeight.model_validate(decisions[day, row.ticker])
-            )
+        targets = [
+            TargetWeight(weight=1, reason="Reference")
+            if decisions is None
+            else TargetWeight.model_validate(decisions[day, ticker])
+            for ticker in book.ticker
+        ]
+        amounts, notes = allocate(strategy, book, targets, policy)
+        for row, target, amount, note in zip(
+            book.itertuples(), targets, amounts, notes, strict=True
+        ):
             frame = prices[row.ticker]
             signed_return, realized = _sleeve(frame, day, entry, end, target)
-            # The underlying graph produces a signed fraction of a one-dollar sleeve.
-            # The US books are long only. A negative forecast remains in cash.
-            amount = row.weight * max(0.0, target.weight)
             opens = frame.loc[entry:end, "Open"]
             if not opens.index.equals(index):
                 raise ValueError(f"Invalid open dates for {row.ticker}")
@@ -86,6 +89,9 @@ def evaluate(strategy, decisions=None):
                     "probability_up": target.probability_up,
                     "signed_weight": target.weight,
                     "exposure": amount,
+                    "allocation": policy,
+                    "review_code": getattr(target, "review_code", None),
+                    "adjustment": note,
                     "asset_return": realized,
                     "signed_sleeve_return": signed_return,
                     "contribution": amount * realized,
@@ -117,7 +123,7 @@ def evaluate(strategy, decisions=None):
             relative.append(path.iloc[1:] if relative else path)
             capital = path.iloc[-1]
         nav["GGROUP25"] = pd.concat(relative)
-        if strategy.endswith("-ggroup25") and decisions is not None:
+        if strategy.endswith("-ggroup25") and policy == "legacy":
             # Counterfactual: remove eligibility and allocation effects, keep the same forecasts.
             weights = pd.DataFrame(records).pivot(
                 index="date", columns="ticker", values="signed_weight"
