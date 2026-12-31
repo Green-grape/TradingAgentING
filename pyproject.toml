@@ -57,7 +57,7 @@ include = ["tradingagents*", "cli*"]
 
 [tool.setuptools.package-data]
 cli = ["static/*"]
-tradingagents = ["assets/*.svg"]
+tradingagents = ["assets/*.svg", "strategies/data/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

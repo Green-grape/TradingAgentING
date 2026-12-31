@@ -102,6 +102,40 @@ tradingagents weight-backtest AAPL --start 2026-12-10 --end 2026-12-18 \
 
 The analysis report goes under `.tradingagent/results/reports/`. Each weight backtest writes `trades.csv` and `summary.json` under `.tradingagent/results/weight_backtest/<run_id>/`. [Mode rules](#execution-modes) · [Backtest options](#evaluating-decisions-over-time)
 
+### 미국 V20과 V17B.1 전략
+
+[전략 프롬프트](tradingagents/strategies/prompts.py)와 [입력 데이터](tradingagents/strategies/data/README.md)를 함께 제공한다. 이 명령은 저장소에 포함된 단면으로 종목을 고른다. 별도의 GGROUP 목록이나 StockTwits 파일은 필요하지 않다.
+
+| 구분 | V20 | V17B.1 |
+| --- | --- | --- |
+| 판단할 가설 | 고객 수요가 주문·매출·EPS로 전이되는지 점검 | 수요 개선이 가격에 반영된 정도와 하방 위험을 점검 |
+| 선발 기준 | 고객 수요, 매출 전망, 선행계정, EPS, 성장 가속, 업종 확산, 모멘텀 | 수요 백분위 75%와 예상 65일 초과수익 백분위 25% |
+| 추가 선별일 | 2026-12-30 | 2026-12-29 |
+
+아래 명령은 모델 호출 없이 실행된다.
+
+```bash
+tradingagents us-strategy v20
+tradingagents us-strategy v17b1 --date 2026-11-30
+tradingagents us-strategy v20 --ticker STAA --date 2026-10-30 --preview --forecast-horizon 20
+tradingagents us-strategy v20 --baseline
+tradingagents us-strategy v17b1 --baseline
+```
+
+시장과 재무 분석가는 신호일에 맞춘 근거를 병렬로 검토한다. Bull과 Bear가 토론한 뒤 Research Manager가 조정시가 기준 수익률이 양수일 확률을 산출한다. 분석 근거에서 기존 보유 여부, 목표 비중과 실현수익률은 제외한다. 이 명령의 기본 모드는 `research`다. `--mode full`은 트레이더와 위험 토론을 거쳐 포트폴리오 매니저가 종목별 비중을 결정한다. 일반 분석과 기존 `weight-backtest`의 기본 동작은 유지한다.
+
+다음 예제의 첫 두 명령은 설정한 LLM을 사용하므로 비용이 발생할 수 있다. 키는 로컬 환경에 보관한다. OpenRouter에서 선택적 추론을 끄려면 `--no-reasoning`을 추가한다. 마지막 명령은 저장된 예측을 오프라인에서 다시 평가한다.
+
+```bash
+tradingagents us-strategy v17b1 --ticker WAT --date 2026-10-30 --mode full --forecast-horizon 20
+tradingagents us-strategy v20 --mode research --backtest forecasts.csv
+tradingagents us-strategy v20 --mode research --forecasts forecasts.csv
+```
+
+두 달 평가는 10월 30일과 11월 30일에 각각 20종목을 고른다. 두 구간은 11월 2일 시가부터 12월 1일 시가까지, 이어서 12월 30일 시가까지 각각 20거래일이다. `--backtest`는 새 파일에 40건의 예측을 순서대로 저장한다. 파일이 불완전하면 평가하지 않는다. 두 전략의 월별 구성과 한도 계산은 코드로 재현한다. `research`는 기존 확률 변환식을 사용하고 `full`은 매니저가 정한 비중을 사용한다. 종목별 모의 매매는 기존 [시뮬레이터](tradingagents/weight_backtest.py)로 계산한다.
+
+포트폴리오의 최종 투자 비중은 기준 비중에 `max(0, 예측 비중)`을 곱한다. 음수는 미투자하며 남은 현금의 수익률은 0이다. 수수료·세금·슬리피지는 제외한다. 표의 수익률과 낙폭은 소수 단위이며 Sharpe0은 40개 일별 수익률을 무위험수익률 0으로 연율화한 값이다. 짧은 모의 구간으로 장기 성과를 판단하기 어렵다.
+
 ## Latest: [Trading-R1](https://github.com/TauricResearch/Trading-R1) is now in early access
 
 After so many requests from the community, Trading-R1 has officially launched!
