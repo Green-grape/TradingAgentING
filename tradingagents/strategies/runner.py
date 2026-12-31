@@ -1,0 +1,125 @@
+"""Command-level orchestration. Price files are opened only after forecasting."""
+
+import csv
+import math
+from pathlib import Path
+
+from tradingagents.forecast import DEFAULT_FORECAST_HORIZON, GraphMode, probability_to_weight
+from tradingagents.graph.propagation import Propagator
+from tradingagents.weight_backtest import TargetWeight
+
+from .agent import review
+from .prompts import TASKS, analyst_prompt, brief
+from .replay import HORIZON, STRATEGIES, evaluate, metrics
+
+
+def read_forecasts(path, strategy, mode):
+    """Reject incompatible or ambiguous forecasts before opening realized prices."""
+    decisions = {}
+    with Path(path).open(encoding="utf-8", newline="") as stream:
+        for row in csv.DictReader(stream):
+            if (row["strategy"], row["mode"], int(row["horizon"])) != (strategy, mode, HORIZON):
+                raise ValueError("Wrong strategy, graph mode or horizon")
+            key = row["date"], row["ticker"]
+            if key in decisions:
+                raise ValueError(f"Duplicate forecast for {key}")
+            p = float(row["probability_up"]) if row["probability_up"] else None
+            weight = float(row["weight"])
+            if p is not None and not 0 <= p <= 1:
+                raise ValueError("Invalid probability")
+            if mode == GraphMode.RESEARCH and (
+                p is None or not math.isclose(weight, probability_to_weight(p), abs_tol=1e-10)
+            ):
+                raise ValueError("Invalid research forecast weight")
+            decisions[key] = TargetWeight(weight=weight, probability_up=p, reason="Saved forecast")
+    return decisions
+
+
+def collect(strategy, mode, config, output, emit):
+    """Write each finished forecast immediately. Never overwrite an existing run."""
+    decisions = {}
+    with Path(output).open("x", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(
+            ["strategy", "mode", "horizon", "date", "ticker", "probability_up", "weight"]
+        )
+        for book in STRATEGIES[strategy].books():
+            for _, row in book.iterrows():
+                emit(f"{len(decisions) + 1}/40  {row.date}  {row.ticker}")
+                target, _ = review(brief(strategy, row), config, mode=mode, horizon=HORIZON)
+                decisions[row.date, row.ticker] = target
+                writer.writerow(
+                    [
+                        strategy,
+                        mode,
+                        HORIZON,
+                        row.date,
+                        row.ticker,
+                        target.probability_up,
+                        target.weight,
+                    ]
+                )
+                stream.flush()
+    return decisions
+
+
+def run(
+    strategy,
+    config,
+    *,
+    day=None,
+    ticker=None,
+    preview=False,
+    mode=GraphMode.RESEARCH,
+    horizon=None,
+    baseline=False,
+    backtest=None,
+    forecasts=None,
+    emit=print,
+):
+    if strategy not in STRATEGIES:
+        raise ValueError("Choose v20 or v17b1")
+    mode = GraphMode(mode)
+    count = sum([baseline, backtest is not None, forecasts is not None])
+    if count:
+        if count != 1 or ticker or day or preview or horizon not in (None, HORIZON):
+            raise ValueError(
+                "Choose one replay option alone. Both monthly windows use 20 sessions."
+            )
+        decisions = None
+        if forecasts is not None:
+            decisions = read_forecasts(forecasts, strategy, mode)
+        elif backtest is not None:
+            decisions = collect(strategy, mode, config, backtest, emit)
+        detail, nav = evaluate(strategy, decisions)
+        emit(detail.groupby("date").exposure.sum().to_string())
+        emit(metrics(nav).to_string(float_format=lambda x: f"{x:.6f}"))
+        return
+
+    module = STRATEGIES[strategy]
+    book = module.screen(day or module.SNAPSHOT)
+    if not ticker:
+        if preview or horizon is not None:
+            raise ValueError("Specify --ticker for a single forecast")
+        fields = ["date", "ticker", "bm", "D" if strategy == "v20" else "score", "weight"]
+        emit(book[fields].to_string(index=False))
+        return
+    match = book[book.ticker == ticker.upper()]
+    if len(match) != 1:
+        raise ValueError("Ticker must be in the selected book for this date")
+    evidence = brief(strategy, match.iloc[0])
+    horizon = DEFAULT_FORECAST_HORIZON if horizon is None else horizon
+    if preview:
+        state = Propagator().create_initial_state(
+            evidence.ticker,
+            evidence.date,
+            instrument_context=evidence.instrument(evidence.ticker, evidence.date),
+            forecast_horizon=horizon,
+            mode=mode,
+        )
+        for role in TASKS:
+            emit(analyst_prompt(state, role))
+        return
+    target, report = review(evidence, config, mode=mode, horizon=horizon)
+    emit(target.model_dump_json(indent=2))
+    emit(str(report))

@@ -1,0 +1,99 @@
+"""Two 20-session windows on the dev simulator's adjusted-open convention."""
+
+import numpy as np
+import pandas as pd
+
+from tradingagents.forecast import resolve_forecast_dates
+from tradingagents.weight_backtest import TargetWeight, simulate
+
+from . import v17b1, v20
+from .v20 import _read
+
+STRATEGIES = {"v20": v20, "v17b1": v17b1}
+HORIZON = 20
+WINDOWS = (("2026-10-30", "2026-11-02", "2026-12-01"), ("2026-11-30", "2026-12-01", "2026-12-30"))
+
+
+def _sleeve(prices, day, entry, exit_day, target):
+    """One native single-ticker simulation. The strategy only spends long exposure."""
+    rows, value, end = simulate(prices, day, exit_day, 1.0, lambda *_: target, every=HORIZON)
+    if len(rows) != 2 or rows[1]["date"] != entry or end != exit_day:
+        raise ValueError("Incomplete adjusted-open window")
+    return value - 1, rows[1]["realized_return"]
+
+
+def evaluate(strategy, decisions=None):
+    """Combine exact-date model outputs only after the last forecast is fixed."""
+    books = list(STRATEGIES[strategy].books())
+    expected = {(row.date, row.ticker) for book in books for row in book.itertuples()}
+    if decisions is not None and set(decisions) != expected:
+        raise ValueError("Provide one forecast for every dated selection")
+    frames = _read("adjusted.csv.gz")
+    prices = {
+        symbol: group.set_index("date").sort_index() for symbol, group in frames.groupby("ticker")
+    }
+    records, paths = [], []
+    start_value = 1.0
+    benchmarks = prices["SPY"].loc[WINDOWS[0][1] : WINDOWS[-1][2]].index
+    for book, (day, entry, end) in zip(books, WINDOWS, strict=True):
+        if not book.date.eq(day).all() or len(book) != 20 or book.ticker.nunique() != 20:
+            raise ValueError("Mismatched monthly book")
+        dates = resolve_forecast_dates("SPY", day, HORIZON)
+        if (entry, end) != (dates.entry_date, dates.exit_date):
+            raise ValueError("Forecast and execution schedules disagree")
+        index = benchmarks[(benchmarks >= entry) & (benchmarks <= end)]
+        if len(index) != HORIZON + 1:
+            raise ValueError("Incomplete trading calendar")
+        curve = pd.Series(1.0, index=index)
+        for row in book.itertuples():
+            target = (
+                TargetWeight(weight=1, reason="Reference")
+                if decisions is None
+                else TargetWeight.model_validate(decisions[day, row.ticker])
+            )
+            frame = prices[row.ticker]
+            signed_return, realized = _sleeve(frame, day, entry, end, target)
+            # The underlying graph produces a signed fraction of a one-dollar sleeve.
+            # The US books are long only. A negative forecast remains in cash.
+            amount = row.weight * max(0.0, target.weight)
+            opens = frame.loc[entry:end, "Open"]
+            if not opens.index.equals(index):
+                raise ValueError(f"Invalid open dates for {row.ticker}")
+            curve += amount * (opens / opens.iloc[0] - 1)
+            records.append(
+                {
+                    "date": day,
+                    "entry": entry,
+                    "exit": end,
+                    "ticker": row.ticker,
+                    "reference": row.weight,
+                    "probability_up": target.probability_up,
+                    "signed_weight": target.weight,
+                    "exposure": amount,
+                    "asset_return": realized,
+                    "signed_sleeve_return": signed_return,
+                    "contribution": amount * realized,
+                }
+            )
+        paths.append(start_value * (curve.iloc[1:] if paths else curve))
+        start_value *= curve.iloc[-1]
+    nav = pd.concat(paths).rename("portfolio").to_frame()
+    for ticker in ("SPY", "QQQ"):
+        series = prices[ticker].loc[nav.index, "Open"]
+        if series.isna().any() or not series.gt(0).all():
+            raise ValueError(f"Missing benchmark opens for {ticker}")
+        nav[ticker] = series / series.iat[0]
+    return pd.DataFrame(records), nav
+
+
+def metrics(nav):
+    daily = nav.pct_change().iloc[1:]
+    return pd.DataFrame(
+        {
+            "Nov 2 to Dec 1": nav.loc["2026-12-01"] / nav.iloc[0] - 1,
+            "Dec 1 to Dec 30": nav.iloc[-1] / nav.loc["2026-12-01"] - 1,
+            "cumulative": nav.iloc[-1] / nav.iloc[0] - 1,
+            "Sharpe0": daily.mean() / daily.std().replace(0, np.nan) * np.sqrt(252),
+            "MDD": (nav / nav.cummax() - 1).min(),
+        }
+    )
