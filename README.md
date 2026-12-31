@@ -102,6 +102,32 @@ tradingagents weight-backtest AAPL --start 2026-12-10 --end 2026-12-18 \
 
 The analysis report goes under `.tradingagent/results/reports/`. Each weight backtest writes `trades.csv` and `summary.json` under `.tradingagent/results/weight_backtest/<run_id>/`. [Mode rules](#execution-modes) · [Backtest options](#evaluating-decisions-over-time)
 
+### GGROUP 25개사 포트폴리오 비교
+
+`us-fund`는 25개사를 함께 비교하는 모의 펀드다. 기본 실행은 저장된 매니저 판단과 가격을 읽으므로 키가 필요 없다. 기존 종목별 `full`과 독립적으로 동작한다.
+
+```bash
+tradingagents us-fund v20
+tradingagents us-fund v17b1
+```
+
+| 실험 | 종목 선정 | 비중과 현금 | V20 누적 | V17B.1 누적 |
+| --- | --- | --- | ---: | ---: |
+| A | 퀀트 | 퀀트 | +1.355% | +0.955% |
+| B | 퀀트 | 종전 PR의 확률 곱셈 | +0.059% | −0.006% |
+| C | E의 종목 그대로 | 해당 집합에 퀀트 배분식 적용 | −2.161% | −1.056% |
+| D | A의 종목 그대로 | 매니저가 직접 배분 | +0.911% | +0.432% |
+| E | 매니저가 전 종목 비교 | 매니저가 직접 배분 | −1.586% | −0.566% |
+
+2026년 11월 2일~12월 30일 조정시가 기준이다. C·D·E는 3회 누적 수익률의 평균이다. C는 E가 선택한 종목에 조건부로 계산한다. D와 E는 같은 회차의 연구와 토론을 공유한 뒤 서로의 결정은 보지 않고 각자 운용한다. 두 번째 판단에서는 각 계좌의 기존 주식과 현금을 11월 30일 종가로 평가해 전달한다. 기존 퀀트의 편입 조건은 E에서 강제하지 않는다. 역할과 투자 철학은 [포트폴리오 그래프](tradingagents/strategies/fund_graph.py), 한도와 공시 시점은 [검증 코드](tradingagents/strategies/fund.py)에 있다.
+
+새 모의 실행에는 유료 모델 호출이 필요하다. 다음 첫 명령은 새 폴더를 만들어 두 달을 한 번 실행한다. 두 번째 명령은 저장된 결과만 평가한다. 매매 주문을 전송하지 않는다.
+
+```bash
+tradingagents us-fund v20 --live-output experiment-01 --no-reasoning
+tradingagents us-fund v20 --saved experiment-01/decisions.json
+```
+
 ### 미국 V20과 V17B.1 전략
 
 [전략 프롬프트](tradingagents/strategies/prompts.py)와 [입력 데이터](tradingagents/strategies/data/README.md)를 함께 제공한다. 이 명령은 저장소에 포함된 단면으로 종목을 고른다. 별도의 GGROUP 목록이나 StockTwits 파일은 필요하지 않다.
@@ -132,9 +158,11 @@ tradingagents us-strategy v20 --mode research --backtest forecasts.csv
 tradingagents us-strategy v20 --mode research --forecasts forecasts.csv
 ```
 
-두 달 평가는 10월 30일과 11월 30일에 각각 20종목을 고른다. 두 구간은 11월 2일 시가부터 12월 1일 시가까지, 이어서 12월 30일 시가까지 각각 20거래일이다. `--backtest`는 새 파일에 40건의 예측을 순서대로 저장한다. 파일이 불완전하면 평가하지 않는다. 두 전략의 월별 구성과 한도 계산은 코드로 재현한다. `research`는 기존 확률 변환식을 사용하고 `full`은 매니저가 정한 비중을 사용한다. 종목별 모의 매매는 기존 [시뮬레이터](tradingagents/weight_backtest.py)로 계산한다.
+두 달 평가는 10월 30일과 11월 30일에 각각 20종목을 고른다. 두 구간은 11월 2일 시가부터 12월 1일 시가까지, 이어서 12월 30일 시가까지 각각 20거래일이다. `--backtest`는 새 파일에 40건의 예측을 순서대로 저장한다. 파일이 불완전하면 평가하지 않는다. 두 전략의 월별 구성과 한도 계산은 코드로 재현한다. 종목별 모의 매매는 기존 [시뮬레이터](tradingagents/weight_backtest.py)로 계산한다.
 
-포트폴리오의 최종 투자 비중은 기준 비중에 `max(0, 예측 비중)`을 곱한다. 음수는 미투자하며 남은 현금의 수익률은 0이다. 수수료·세금·슬리피지는 제외한다. 표의 수익률과 낙폭은 소수 단위이며 Sharpe0은 40개 일별 수익률을 무위험수익률 0으로 연율화한 값이다. 짧은 모의 구간으로 장기 성과를 판단하기 어렵다.
+`--allocation auto`는 새 연구 예측의 `review_code`가 있으면 `review`를 사용한다. 검증 가능한 새 공시·고객 근거와 방향이 일치할 때만 기준 비중의 ±20% 안에서 조정한다. 판단 유보와 50%는 기존 비중을 유지한다. `bounded`는 근거 검사만 생략하는 비교군이다. 종전 CSV와 종목별 `full`은 기존 `legacy` 방식을 유지하며 기준 비중에 `max(0, 예측 비중)`을 곱한다.
+
+현금의 수익률은 0이다. 수수료·세금·슬리피지는 제외한다. 표의 수익률과 낙폭은 소수 단위이며 Sharpe0은 40개 일별 수익률을 무위험수익률 0으로 연율화한 값이다. 짧은 모의 구간으로 장기 성과를 판단하기 어렵다.
 
 #### 원본 GGROUP 25개사로 투자 대상 제한
 
@@ -148,6 +176,25 @@ tradingagents us-strategy v20 --forecasts tradingagents/strategies/data/v20-rese
 ```
 
 위 명령은 모두 오프라인이다. 마지막 줄은 일반 V20의 실제 저장 예측 40건을 재평가한다. 제한 실험을 새로 실행할 때는 `tradingagents us-strategy v20-ggroup --backtest ggroup.csv`를 사용한다. 이 명령은 모델에 17건의 분석을 요청하며 과금될 수 있다.
+
+### GGROUP 25개사 전수 예측
+
+아래 두 명령은 각 전략에서 25개사 모두에 대해 보존한 종전 예측 50건을 오프라인으로 평가한다. `v20-ggroup`은 원래의 적격 종목 17건만 예측한 이전 실험이다. 25개사 모드는 기존 13개사와 공시 및 업종별 대용 지표를 추가한 12개사를 함께 다룬다. [입력과 한계](tradingagents/strategies/data/README.md)를 먼저 확인할 수 있다.
+
+```bash
+tradingagents us-strategy v20-ggroup25 --forecasts tradingagents/strategies/data/v20-ggroup25-research.csv
+tradingagents us-strategy v17b1-ggroup25 --forecasts tradingagents/strategies/data/v17b1-ggroup25-research.csv
+tradingagents us-strategy v20-ggroup25 --ticker BRK.A --date 2026-10-30 --preview --forecast-horizon 20
+```
+
+`--baseline`은 예측 없이 편입 규칙만 평가한다. `--backtest`와 새 CSV 경로를 지정하면 전략당 유료 예측 50건을 다시 요청한다. 편입 조건을 통과하지 못한 종목도 예측한다. 손익을 집계할 때 해당 종목의 비중은 0이다.
+
+새 연구 결과는 다음 두 명령으로 확인한다.
+
+```bash
+tradingagents us-strategy v20-ggroup25 --forecasts tradingagents/strategies/data/v20-ggroup25-review.csv
+tradingagents us-strategy v17b1-ggroup25 --forecasts tradingagents/strategies/data/v17b1-ggroup25-review.csv
+```
 
 ## Latest: [Trading-R1](https://github.com/TauricResearch/Trading-R1) is now in early access
 
@@ -627,24 +674,12 @@ Please reference our work if you find *TradingAgents* provides you with some hel
 
 ```
 @misc{xiao2025tradingagentsmultiagentsllmfinancial,
-      title={TradingAgents: Multi-Agents LLM Financial Trading Framework}, 
+      title={TradingAgents: Multi-Agents LLM Financial Trading Framework},
       author={Yijia Xiao and Edward Sun and Di Luo and Wei Wang},
       year={2025},
       eprint={2412.20138},
       archivePrefix={arXiv},
       primaryClass={q-fin.TR},
-      url={https://arxiv.org/abs/2412.20138}, 
+      url={https://arxiv.org/abs/2412.20138},
 }
 ```
-
-### GGROUP 25개사 전수 예측
-
-아래 두 명령은 각 전략에서 25개사 모두에 대해 새로 생성한 50건의 예측을 오프라인으로 평가한다. `v20-ggroup`은 원래의 적격 종목 17건만 예측한 이전 실험이다. 25개사 모드는 기존 13개사와 공시 및 업종별 대용 지표를 추가한 12개사를 함께 다룬다. [입력과 한계](tradingagents/strategies/data/README.md)를 먼저 확인할 수 있다.
-
-```bash
-tradingagents us-strategy v20-ggroup25 --forecasts tradingagents/strategies/data/v20-ggroup25-research.csv
-tradingagents us-strategy v17b1-ggroup25 --forecasts tradingagents/strategies/data/v17b1-ggroup25-research.csv
-tradingagents us-strategy v20-ggroup25 --ticker BRK.A --date 2026-10-30 --preview --forecast-horizon 20
-```
-
-`--baseline`은 예측 없이 편입 규칙만 평가한다. `--backtest`와 새 CSV 경로를 지정하면 전략당 유료 예측 50건을 다시 요청한다. 편입 조건을 통과하지 못한 종목도 예측한다. 손익을 집계할 때 해당 종목의 비중은 0이다.
