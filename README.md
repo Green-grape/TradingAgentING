@@ -636,3 +636,15 @@ Please reference our work if you find *TradingAgents* provides you with some hel
       url={https://arxiv.org/abs/2412.20138}, 
 }
 ```
+
+### GGROUP 25개사 전수 예측
+
+아래 두 명령은 각 전략에서 25개사 모두에 대해 새로 생성한 50건의 예측을 오프라인으로 평가한다. `v20-ggroup`은 원래의 적격 종목 17건만 예측한 이전 실험이다. 25개사 모드는 기존 13개사와 공시 및 업종별 대용 지표를 추가한 12개사를 함께 다룬다. [입력과 한계](tradingagents/strategies/data/README.md)를 먼저 확인할 수 있다.
+
+```bash
+tradingagents us-strategy v20-ggroup25 --forecasts tradingagents/strategies/data/v20-ggroup25-research.csv
+tradingagents us-strategy v17b1-ggroup25 --forecasts tradingagents/strategies/data/v17b1-ggroup25-research.csv
+tradingagents us-strategy v20-ggroup25 --ticker BRK.A --date 2026-10-30 --preview --forecast-horizon 20
+```
+
+`--baseline`은 예측 없이 편입 규칙만 평가한다. `--backtest`와 새 CSV 경로를 지정하면 전략당 유료 예측 50건을 다시 요청한다. 편입 조건을 통과하지 못한 종목도 예측한다. 손익을 집계할 때 해당 종목의 비중은 0이다.
