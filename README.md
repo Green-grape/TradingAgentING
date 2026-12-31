@@ -136,6 +136,19 @@ tradingagents us-strategy v20 --mode research --forecasts forecasts.csv
 
 포트폴리오의 최종 투자 비중은 기준 비중에 `max(0, 예측 비중)`을 곱한다. 음수는 미투자하며 남은 현금의 수익률은 0이다. 수수료·세금·슬리피지는 제외한다. 표의 수익률과 낙폭은 소수 단위이며 Sharpe0은 40개 일별 수익률을 무위험수익률 0으로 연율화한 값이다. 짧은 모의 구간으로 장기 성과를 판단하기 어렵다.
 
+#### 원본 GGROUP 25개사로 투자 대상 제한
+
+[원본 시트](https://docs.google.com/spreadsheets/d/1RHiKmMupfNGHIIj6dqfLIJozZny4V01J/edit)의 종목을 저장소에 함께 넣었다. 가격과 공급망 근거는 25개사 모두에 있고 동결된 V20 팩터가 있는 회사는 13개다. 11월 8개사와 12월 9개사가 적격이다. 부족한 자리는 현금으로 유지한다. 비교군 `GGROUP25`는 매월 25개사에 동일비중으로 투자한다.
+
+```bash
+tradingagents us-strategy v20-ggroup --date 2026-10-30
+tradingagents us-strategy v20-ggroup --baseline
+tradingagents us-strategy v20-ggroup --ticker PG --date 2026-11-30 --preview --forecast-horizon 20
+tradingagents us-strategy v20 --forecasts tradingagents/strategies/data/v20-research.csv
+```
+
+위 명령은 모두 오프라인이다. 마지막 줄은 일반 V20의 실제 저장 예측 40건을 재평가한다. 제한 실험을 새로 실행할 때는 `tradingagents us-strategy v20-ggroup --backtest ggroup.csv`를 사용한다. 이 명령은 모델에 17건의 분석을 요청하며 과금될 수 있다.
+
 ## Latest: [Trading-R1](https://github.com/TauricResearch/Trading-R1) is now in early access
 
 After so many requests from the community, Trading-R1 has officially launched!
