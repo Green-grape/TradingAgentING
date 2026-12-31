@@ -230,3 +230,65 @@ def test_saved_v20_research():
         [0.03572085, 0.01164561], abs=1e-7
     )
     assert metrics(nav).loc["portfolio", "cumulative"] == pytest.approx(-0.002331, abs=1e-6)
+
+
+def test_ggroup_factor_supplement():
+    from tradingagents.strategies.ggroup_audit import verify
+
+    assert verify() == (24, 33)
+
+
+@pytest.mark.parametrize("name,counts", [("v20-ggroup25", [14, 15]), ("v17b1-ggroup25", [14, 16])])
+def test_forecast_panel_and_position_gates(name, counts):
+    from tradingagents.strategies.replay import STRATEGIES
+
+    model = STRATEGIES[name]
+    members = set(v20._read("ggroup.csv").ticker)
+    for frame, count in zip(model.books(), counts, strict=True):
+        assert len(frame) == len(members) == 25 and set(frame.ticker) == members
+        assert frame.weight.gt(0).sum() == count
+        assert frame.weight[frame.eligible.eq(0)].eq(0).all()
+        assert frame.extended.sum() == 12
+        assert frame.filed.lt(frame.date).all()
+        assert frame.weight.sum() <= 1.00000001
+        assert (
+            frame.loc[frame.extended.eq(1), ["dy1", "accel", "lead", "sales"]].notna().all().all()
+        )
+        if name.startswith("v17b1"):
+            assert frame.loc[frame.weak.eq(1), "weight"].sum() <= 0.250000001
+        for _, row in frame.iterrows():
+            changed = row.copy()
+            changed["weight"] = 0.9432
+            changed["eligible"] = 1 - row.eligible
+            changed["asset_return"] = -45.679
+            original = brief(name, row)
+            assert original == brief(name, changed)
+            assert row.filed in original.evidence
+            assert "미래수익" not in original.evidence and "nan" not in original.evidence.lower()
+    with pytest.raises(ValueError, match="Unknown"):
+        model.screen("2026-12-01")
+
+
+@pytest.mark.parametrize("name", ["v20-ggroup25", "v17b1-ggroup25"])
+def test_ggroup25_recorded_evidence(name):
+    from tradingagents.strategies.replay import STRATEGIES, evaluate
+    from tradingagents.strategies.runner import read_forecasts
+
+    path = v20.DATA / (name + "-research.csv")
+    saved = v20._read(path.name).set_index(["date", "ticker"], verify_integrity=True)
+    assert len(saved) == 50 and saved.calls.sum() == 250
+    for frame in STRATEGIES[name].books():
+        for _, row in frame.iterrows():
+            digest = hashlib.sha256(brief(name, row).evidence.encode()).hexdigest()
+            assert digest == saved.loc[(row.date, row.ticker), "evidence_sha"]
+    decisions = read_forecasts(path, name, "research")
+    rows, nav = evaluate(name, decisions)
+    assert len(rows) == 50 and len(nav) == 41
+    assert (rows.exposure <= rows.reference).all()
+    assert rows.groupby("date").ticker.nunique().eq(25).all()
+    assert nav.GGROUP25.iloc[-1] == pytest.approx(0.986732, abs=1e-6)
+    expected = (1.000587579, 1.000295641) if name == "v20-ggroup25" else (0.999940034, 0.9997837301924547)
+    assert (nav.portfolio.iloc[-1], nav.agent25.iloc[-1]) == pytest.approx(expected, abs=1e-8)
+    decisions.pop(next(iter(decisions)))
+    with pytest.raises(ValueError, match="one forecast"):
+        evaluate(name, decisions)
