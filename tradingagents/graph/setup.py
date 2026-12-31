@@ -132,6 +132,7 @@ class GraphSetup:
         self,
         selected_analysts=("market", "social", "news", "fundamentals"),
         memory_node=None,
+        *, analyst_factory=None,
     ):
         """Set up and compile the agent workflow graph.
 
@@ -141,6 +142,8 @@ class GraphSetup:
                 - "social": Sentiment analyst
                 - "news": News analyst
                 - "fundamentals": Fundamentals analyst
+            analyst_factory: Optional factory for tool-free reports from bundled
+                evidence. Receives the analyst spec and the quick-thinking model.
             memory_node: Node that settles past decisions and returns the run's
                 ``past_context``. It runs alongside the analysts.
         """
@@ -160,6 +163,9 @@ class GraphSetup:
         workflow = StateGraph(AgentState)
 
         for spec in plan.specs:
+            if analyst_factory is not None:
+                workflow.add_node(spec.agent_node, analyst_factory(spec, self.quick_thinking_llm))
+                continue
             workflow.add_node(
                 spec.agent_node,
                 _analyst_graph(
@@ -175,7 +181,8 @@ class GraphSetup:
         # decisions alongside them: only the Portfolio Manager reads its lessons.
         first_steps = [spec.agent_node for spec in plan.specs]
         earnings_readers = {
-            spec.agent_node for spec in plan.specs if spec.key in {"news", "fundamentals"}
+            spec.agent_node for spec in plan.specs
+            if analyst_factory is None and spec.key in {"news", "fundamentals"}
         }
         if earnings_readers:
             def load_sec_earnings(state):

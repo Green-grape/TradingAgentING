@@ -58,6 +58,7 @@ class TradingAgentsGraph:
         debug=False,
         config: dict[str, Any] = None,
         callbacks: list | None = None,
+        *, analyst_factory=None,
     ):
         """Initialize the trading agents graph and components.
 
@@ -120,6 +121,7 @@ class TradingAgentsGraph:
         use_memory = self.mode is GraphMode.FULL and not self.config.get("weight_backtest")
         self.workflow = self.graph_setup.setup_graph(
             self.selected_analysts, memory_node=self._memory_step if use_memory else None,
+            analyst_factory=analyst_factory,
         )
         self.graph = self.workflow.compile()
         self._checkpointer_ctx = None
