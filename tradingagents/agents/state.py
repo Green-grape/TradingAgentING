@@ -75,6 +75,7 @@ class AgentState(MessagesState):
     ]
     final_trade_decision: Annotated[str, "Final output of the configured decision node"]
     final_target_weight: Annotated[float | None, "Final target signed exposure as a fraction of equity"]
+    review_code: Annotated[str | None, "Optional strategy evidence from the Research Manager"]
     final_probability_up: Annotated[float | None, "Final probability of a strictly positive forecast-horizon return"]
     final_rating: Annotated[str, "Final 5-tier rating, or REVIEW when unavailable"]
     past_context: Annotated[str, "Memory log context for the Portfolio Manager (same-ticker decisions + cross-ticker lessons), written by the Memory Log step"]
