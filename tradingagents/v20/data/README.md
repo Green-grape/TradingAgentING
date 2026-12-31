@@ -45,3 +45,26 @@ The final liquidation charge moves to the extended last close.
 Changes include filtering, identifier mapping, normalization, point-in-time joins, ranking,
 liquidity flags and compression. The adapted market data retain the supplied
 [CC BY-SA 4.0 terms](LICENSE.txt). No provider endorsement is implied.
+
+## Supply chain
+
+Derived from the US V20 research freeze of December 31, 2026. Identifiers are SEC CIKs.
+The network rows retain source links and structured fields. Raw filing and press release
+text is excluded. Research inputs retain their original source terms.
+
+| Compressed CSV | Contents |
+| --- | --- |
+| supply-chain | 9,017 directed supplier-to-customer pairs as of December 28. Filter in_main = 1 for the 4,319 core pairs. C covers contracts or awards, U adoption or use, R distribution. Other layers include benefits and outsourcing. |
+| relations | 2,732 dated F1 relationship records, including federal awards, filings and company events. A pair may occur more than once. |
+| customer-signals | 3,014 dated customer observations with validity windows, signal dates, proxies and source links. Sales growth and capex changes are percentages. Acceleration is in percentage points. |
+| disclosures | 52 customer exposure observations including expired and limited-scope disclosures. A lower bound is not a point estimate. |
+| end-markets | 349 classified records supporting the December 30 end-market assessment. |
+
+The prompt selects both directions by CIK, requires start before the signal and end on or
+after it, and shows up to five recent counterparties per direction. It adds up to three latest
+customer observations from the prior 180 days within their validity windows. These research
+records can have publication lags and retrospective coverage bias. A recorded link does not
+establish current revenue, contract status or a trading signal. The static network is shown
+only on December 30 and only as unverified leads from the core layer. It never enters the
+October or November prompts. The two exposure pairs in customers.csv are the subset used
+for portfolio limits. The additional evidence leaves the original direct scores unchanged.
