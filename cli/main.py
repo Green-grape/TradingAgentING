@@ -116,6 +116,21 @@ def analyze(
 
 
 @app.command()
+def us_event(
+    strategy: str = typer.Argument("v20", help="v20 or v17b1, GGROUP 25"),
+    saved: str | None = typer.Option(None, "--saved", help="Saved forecast JSONL or JSONL.GZ"),
+    output: str | None = typer.Option(None, "--live-output", help="New folder for 150 paid graph runs"),
+):
+    """Compare event-aware GGROUP probabilities and returns. Offline unless --live-output is used."""
+    from tradingagents.strategies.event_replay import run
+
+    try:
+        run(strategy, DEFAULT_CONFIG, saved=saved, output=output, emit=typer.echo)
+    except (OSError, ValueError, KeyError) as exc:
+        raise typer.BadParameter(str(exc)) from None
+
+
+@app.command()
 def us_fund(
     strategy: str = typer.Argument("v20", help="v20 or v17b1, GGROUP 25"),
     saved: str | None = typer.Option(None, "--saved", help="One offline portfolio JSON"),
