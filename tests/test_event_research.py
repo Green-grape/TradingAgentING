@@ -125,6 +125,10 @@ def test_archive_is_complete_and_input_bound(key):
     assert len(mean) == 50 and mean.groupby("date").size().eq(25).all()
     summary, detail, nav = replay.compare(key, df)
     assert len(nav) == 41
+    from tradingagents.strategies.event_diagnostics import by_date
+
+    daily, bins = by_date(detail)
+    assert len(daily) == 6 and bins.groupby("method").n.sum().eq(50).all()
     q = detail[detail.method == "event"]
     assert np.isclose(q.loss.mean(), summary.at["event", "brier"])
     assert np.isclose(
@@ -137,3 +141,43 @@ def test_archive_is_complete_and_input_bound(key):
     assert np.isclose(
         (1 + q.groupby("date").contribution.sum()).prod() - 1, summary.at["event", "total"]
     )
+
+
+def test_costs_include_entry_drift_and_final_sale():
+    from tradingagents.strategies.event_diagnostics import net_book
+    from tradingagents.strategies.fund import price_panel
+
+    prices = price_panel().Open.unstack("ticker").sort_index()[["AAPL"]]
+    prices.loc[:, "AAPL"] = 1.0
+    w = pd.DataFrame({"AAPL": [1.0, 1.0]}, index=[DAY, "2026-11-30"])
+    assert net_book(w, prices, 0)["net"] == 0
+    assert net_book(w, prices)["net"] == pytest.approx(0.999 / 1.001 - 1)
+    assert net_book(w * 0, prices)["turnover"] == 0
+
+
+def test_horizon_scoring_waits_for_prices_and_handles_ties():
+    from tradingagents.strategies.event_diagnostics import extended, rank_metrics
+
+    tickers = list(ef.SECTOR)
+    dates = pd.bdate_range("2020-01-01", periods=505).strftime("%Y-%m-%d")
+    index = pd.MultiIndex.from_product([dates, tickers + ["QQQ"]], names=["date", "ticker"])
+    market = pd.DataFrame({"Open": 1.0, "Close": 1.0}, index=index)
+    market.loc[(dates[65], tickers[0]), "Open"] = 1.2
+    market.loc[(dates[100], tickers[1]), "Close"] = 2.02
+    detail = pd.DataFrame(
+        {
+            "date": "test",
+            "method": "event",
+            "entry": dates[0],
+            "ticker": tickers,
+            **dict.fromkeys(replay.EXTRA, 0.5),
+        }
+    )
+    assert extended(detail, market.iloc[: 26 * 65]).status.eq("pending").all()
+    result = extended(detail, market)
+    assert result.status.eq("scored").all()
+    assert np.allclose(result.brier, 0.25)
+    assert np.allclose(result.top5_hit, 1 / 25)
+    x = pd.Series(range(25))
+    assert rank_metrics(x, x, x >= 20)["top5_mean"] == 22.0
+    assert replay.scores(pd.Series([1, 0]), pd.Series([0.1 + 0.2, 0.3]))["auc"] == 0.5
