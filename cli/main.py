@@ -105,6 +105,24 @@ def analyze(
 
 
 @app.command()
+def v20(
+    date: str | None = typer.Option(None, "--date", help="Exact V20 signal date (YYYY-MM-DD)"),
+    prompt: str | None = typer.Option(None, "--prompt", help="Preview one ticker's V20 prompt offline"),
+    role: str = typer.Option("portfolio", "--role", help="Prompt preview role, e.g. bull, bear, portfolio"),
+    review: str | None = typer.Option(None, "--review", help="Review one selected ticker. With --backtest, all runs 40 agent reviews."),
+    backtest: bool = typer.Option(False, "--backtest", help="Replay November and December 2026 offline"),
+):
+    """Screen US V20, inspect the role prompts, or request a full agent review."""
+    from tradingagents.v20.runner import run
+
+    try:
+        run(date, backtest=backtest, preview=prompt, role=role, agent=review, config=DEFAULT_CONFIG)
+    except (ValueError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from None
+
+
+@app.command()
 def weight_backtest(
     ticker: str = typer.Argument(..., help="Single stock ticker, e.g. AAPL"),
     start: str = typer.Option(..., "--start", help="Start date for the first analysis, YYYY-MM-DD"),
