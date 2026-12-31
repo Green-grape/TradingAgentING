@@ -102,6 +102,29 @@ tradingagents weight-backtest AAPL --start 2026-12-10 --end 2026-12-18 \
 
 The analysis report goes under `.tradingagent/results/reports/`. Each weight backtest writes `trades.csv` and `summary.json` under `.tradingagent/results/weight_backtest/<run_id>/`. [Mode rules](#execution-modes) · [Backtest options](#evaluating-decisions-over-time)
 
+### GGROUP 25개사 공시 반응과 20일 예측 비교
+
+```sh
+tradingagents us-event v20
+tradingagents us-event v17b1
+```
+
+두 명령은 저장한 응답과 입력 해시를 검증하고 로컬에서 결과를 재계산한다. 2026년 10월 30일과 11월 30일 종가까지 확인한 공시·시장 자료로 다음 시가부터 20거래일 뒤 시가까지의 상승을 예측했다. 11월 2일~12월 1일과 12월 1일~30일 조정시가를 썼다. Brier는 25개사 전부에서 계산한 확률과 상승 여부(0 또는 1)의 평균제곱오차로 낮을수록 좋다.
+
+| 전략 | 직전 Brier → 새 Brier | 11월 새 Brier | 12월 새 Brier | 직전 → 새 누적 수익률 | 매수·매도 각각 0.10% 비용 반영 후 |
+| --- | --- | --- | --- | --- | --- |
+| V20 | 0.244656 → 0.2423485 | 0.234455 | 0.250242 | +1.3546% → +1.3546% | +1.1285% |
+| V17B.1 | 0.246382 → 0.242209 | 0.231556 | 0.252861 | +0.9555% → +0.9555% | +0.8830% |
+
+- 직전은 `33cb2ce`의 `review` 예측과 배분이다. `original`은 초기 확률 곱셈판, `quant`는 동결 비중, `prior`는 2,462건으로 만든 기준 확률이다. `event`는 영어로 시장·재무 분석과 강세·약세 토론을 거친 뒤 연구 매니저가 같은 사례를 세 번 예측한 평균이다. 전략별로 50개 결과를 채점했다. 언어, 입력, 반복 횟수가 함께 바뀌었다.
+- 11월은 17개사, 12월은 10개사가 올랐다. 12월 직전 점수는 각각 0.240316, 0.247404로 새 점수보다 좋았다. 과거 표본 안에서 연도별 순차 검증을 한 대상은 기준 모형이다. 같은 두 판단일을 본 뒤 다시 설계했으므로 새 에이전트의 독립 검증은 남아 있다.
+- 배분은 두 버전 모두 기존 `review` 규칙을 썼다. 지지하는 공시·고객 근거가 과반일 때만 기준 비중 대비 ±20%까지 바꾼다. 편입 29건과 30건에서 과반 근거가 없었고, 평균 확률도 모두 50% 이상이었다. 증액은 감액한 돈으로만 하므로 두 버전의 주식과 현금이 매일 일치했다.
+- `per_date`는 실제 상승률, AUC, 수익률 순위상관과 상위 5개사 성과를 보여 준다. 경계의 동률은 남은 자리를 균등 분할한다. `reliability`는 확률대별 실제 빈도, `cost_10bp`는 순자산 기준 비중을 맞춰 최초 매수·리밸런싱 순매매·최종 매도에 각각 비용을 부과한 민감도다. 매매대금은 초기 자산 대비 매수·매도 합계, 집중도는 현금을 제외한 비중 제곱합의 두 달 평균이다. `archived_E`는 기존 전권 위임 3회에 비용만 적용한 별도 참고치다.
+- `long_horizon`은 65일 QQQ 초과 및 252·504일 상승 장벽의 관측 종료 전까지 평가를 보류한다. 향후 같은 기준의 조정가격이 있으면 [extended](tradingagents/strategies/event_diagnostics.py)에 전체 일별 가격을 넘겨 평가할 수 있다.
+- [입력과 출처](tradingagents/strategies/data/README.md), [특징과 시점](tradingagents/strategies/event_features.py), [프롬프트·검증](tradingagents/strategies/event_agent.py), [반복 및 비교](tradingagents/strategies/event_replay.py)를 함께 제공한다. 응답의 세 필수 수치와 자료 표식을 검증한다. 설명에 입력과 대조되지 않는 수치가 있으면 해당 문단을 가린다. 이 검사는 문장 전체의 사실성을 보장하지 않는다.
+- `--live-output 새폴더`를 명시하면 OpenRouter에서 해당 전략을 유료로 다시 실행한다. 모델은 `deepseek/deepseek-v4.1-flash-1017`이다. 두 전략의 본실행 1,530회에 약 1.36달러, 별도 사전 점검 160회까지 약 1.51달러가 기록됐다. 새 실행 결과는 `--saved 새폴더/forecasts.jsonl`로 평가한다. 키와 전체 실행 로그는 저장소에 올리지 않는다.
+
+
 ### GGROUP 25개사 포트폴리오 비교
 
 `us-fund`는 25개사를 함께 비교하는 모의 펀드다. 기본 실행은 저장된 매니저 판단과 가격을 읽으므로 키가 필요 없다. 기존 종목별 `full`과 독립적으로 동작한다.
