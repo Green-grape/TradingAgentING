@@ -36,7 +36,7 @@ def create_portfolio_manager(
     structured_llm = bind_structured(llm, PortfolioDecision, "Portfolio Manager")
 
     def portfolio_manager_node(state) -> dict:
-        instrument_context = get_instrument_context_from_state(state)
+        instrument_context = get_instrument_context_from_state(state, role="portfolio")
         portfolio_context = get_portfolio_context_from_state(state)
 
         history = state["risk_debate_state"]["history"]
@@ -124,6 +124,11 @@ Write these sections, in this order, starting with the rating on its own line:
             final_trade_decision = llm.invoke(prompt).content
             final_rating = parse_rating(final_trade_decision)
             final_target_weight = None
+
+        if state.get("v20_signal"):
+            from tradingagents.v20.prompts import comparison
+
+            final_trade_decision += "\n\n" + comparison(state["v20_signal"], final_target_weight)
 
         new_risk_debate_state = {
             "history": risk_debate_state["history"],
