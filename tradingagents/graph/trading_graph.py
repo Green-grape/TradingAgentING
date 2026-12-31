@@ -301,13 +301,23 @@ class TradingAgentsGraph:
         and loads them alongside the analysts (see ``_memory_step``).
         """
         trade_date = _validate_trade_date(trade_date)
-        return self.propagator.create_initial_state(
+        v20_signal = self.config.get("v20_signal")
+        if v20_signal is not None:
+            from tradingagents.v20.prompts import validate_signal
+
+            validate_signal(v20_signal, company_name, trade_date, asset_type)
+            if self.config.get("weight_backtest") or self.config.get("probability_sizing"):
+                raise ValueError("V20 requires the stock research graph")
+        state = self.propagator.create_initial_state(
             company_name,
             trade_date,
             asset_type=asset_type,
             instrument_context=self.resolve_instrument_context(company_name, asset_type, trade_date),
             portfolio_context=portfolio.render(company_name) if portfolio is not None else "",
         )
+        if v20_signal is not None:
+            state["v20_signal"] = v20_signal
+        return state
 
     def _memory_step(self, state):
         """The graph's Memory Log step, alongside the analysts (#1428): settle every
@@ -468,6 +478,7 @@ class TradingAgentsGraph:
             "final_target_weight": final_state.get("final_target_weight"),
             "final_probability_up": final_state.get("final_probability_up"),
             "sec_earnings": final_state.get("sec_earnings", ""),
+            **({"v20_signal": final_state["v20_signal"]} if "v20_signal" in final_state else {}),
             "run_settings": self.run_settings(),
         }
 
