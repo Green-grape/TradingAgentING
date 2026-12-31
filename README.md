@@ -102,6 +102,21 @@ tradingagents weight-backtest AAPL --start 2026-12-10 --end 2026-12-18 \
 
 The analysis report goes under `.tradingagent/results/reports/`. Each weight backtest writes `trades.csv` and `summary.json` under `.tradingagent/results/weight_backtest/<run_id>/`. [Mode rules](#execution-modes) · [Backtest options](#evaluating-decisions-over-time)
 
+### GGROUP 단기 실적 모멘텀 실험
+
+```sh
+tradingagents us-momentum
+```
+
+2026년 10월 30일과 11월 30일 종가를 기준으로 25개사를 동시에 비교한다. 드러켄밀러 방식의 산업·공급망 분석과 드리하우스 방식의 실적 분석을 병렬 실행하고, 오닐·테틀록 방식의 매니저가 사전확률을 조정한다. 다음 거래일 조정시가부터 20거래일 뒤 시가까지가 평가 구간이다. 종목별 주문이나 계좌 접근 기능은 없다.
+
+- 주 목표는 25개사 동일가중 수익률을 초과할 확률이다. 2025년 8월~2026년 10월의 375건에서 179건이 초과했다. 직전 20일 상대강도에 따라 월별 빈도를 계산하고 전체 비율에 24개월의 가중치를 줬다. 근거가 부족하면 사전확률을 유지한다. 새 근거의 영향은 각 목표에 ±8%p 이내로 제한했다.
+- 초과 확률 Brier는 단순 기준 0.254140, 조건부 기준 0.251381, 에이전트 0.251562다. 두 달 합산으로는 조건부 기준이 소폭 앞섰다. 절대 상승 Brier는 0.249284다. 5% 상승·하락, 10% 상승과 상위 5위 진입도 각각 따로 채점한다.
+- 초과 확률 상위 7개사에 5%씩 배정한 모의계좌는 거래비용 반영 후 +1.3811%, 같은 35% 주식 비중으로 25개사를 균등 보유하면 −0.5368%였다. 7종목 중 3종목을 연속 보유한 무작위 1만 회 중 95.73%를 앞섰다. 13개사로 제한하면 −0.3795%, 비금융 10개사 중 7개사를 고르고 한 종목만 교체하면 −0.2892%였다.
+- 같은 7개사를 V20 방식으로 배분하면 평균 주식 비중 54.5%, 비용 후 +2.0529%였다. 노출이 다르므로 비중을 35%로 맞춘 비교도 함께 제공한다. 우선순위는 초과 확률, 기대수익률, 티커순이다. 12월 마지막 한 자리의 3개 후보에 따라 누적 수익률이 +0.8966~+1.3811%로 달라진다. 이미 관측한 날짜에서 여러 방식을 비교했으므로 장기 우열을 확정할 수 없다.
+- 실행 시 입력을 다시 만들고 저장된 두 날짜의 응답을 확인한다. 추가 비용 없이 [입력](tradingagents/strategies/pulse_inputs.py), [세 역할의 영문 지시문](tradingagents/strategies/pulse_graph.py), [성과와 무작위 비교](tradingagents/strategies/pulse.py)를 확인할 수 있다. `--live-output 새폴더`는 OpenRouter 유료 실행이며 `--saved 새폴더/forecasts.json`은 저장된 답변을 재사용한다. 본 실험에 사용한 모델은 `deepseek/deepseek-v4.1-flash-1017`이다. 한 번의 형식 재요청을 포함해 총 7회 약 0.0122달러가 기록됐다.
+
+
 ### GGROUP 25개사 공시 반응과 20일 예측 비교
 
 ```sh
