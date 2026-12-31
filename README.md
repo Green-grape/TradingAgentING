@@ -102,6 +102,17 @@ tradingagents weight-backtest AAPL --start 2026-12-10 --end 2026-12-18 \
 
 The analysis report goes under `.tradingagent/results/reports/`. Each weight backtest writes `trades.csv` and `summary.json` under `.tradingagent/results/weight_backtest/<run_id>/`. [Mode rules](#execution-modes) · [Backtest options](#evaluating-decisions-over-time)
 
+### 실적 발표·EPS 전망 수정 재검증
+
+```sh
+tradingagents us-momentum --revision
+```
+
+기본 실험과 새 버전은 다른 예측 파일을 사용한다. 새 버전은 같은 결산일의 4주 EPS 수정, 과거 버전의 발표 달력, 실적 발표 첫 거래일의 업종 대비 반응과 그 이후 최대 5거래일을 검증한다. 위 명령은 비용이 들지 않는다. 새로 모델을 호출하려면 별도 폴더와 함께 `--live-output`을 지정한다.
+
+- 주식 35%로 편입한 7개사의 순수익률은 직전 +1.381%, 새 사전확률만 사용하면 −0.645%, 새 에이전트 −1.596%였다. 새 에이전트의 조정 효과는 −0.951%p다. 동일비중 초과 Brier는 0.251562에서 0.250425로 감소했다. 같은 50건을 50%로 예측하면 0.250000이다.
+- 동일한 두 달을 여러 번 비교했다. 동결 전략은 유지한다. [입력과 시점 처리](tradingagents/strategies/data/README.md)에 자료 범위와 검증 방식을 기록했다.
+
 ### GGROUP 단기 실적 모멘텀 실험
 
 ```sh
