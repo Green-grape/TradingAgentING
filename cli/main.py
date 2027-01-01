@@ -116,6 +116,22 @@ def analyze(
 
 
 @app.command()
+def us_review(
+    output: str | None = typer.Option(None, "--output", help="Fresh folder for offline CSV and HTML"),
+    live_output: str | None = typer.Option(
+        None, "--live-output", help="Paid DeepSeek High run, at least 207 calls for a fresh run"
+    ),
+):
+    """Replay 23 GGROUP windows and paired customer-momentum reviews offline by default."""
+    from tradingagents.strategies.decision_review import run
+
+    try:
+        run(DEFAULT_CONFIG, output=output, live_output=live_output, emit=typer.echo)
+    except (OSError, ValueError, KeyError) as exc:
+        raise typer.BadParameter(str(exc)) from None
+
+
+@app.command()
 def us_momentum(
     revision: bool = typer.Option(
         False, "--revision", help="Use dated EPS revisions and earnings calendar"
