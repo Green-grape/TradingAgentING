@@ -116,6 +116,102 @@ def analyze(
 
 
 @app.command()
+def us_review(
+    output: str | None = typer.Option(None, "--output", help="Fresh folder for offline CSV and HTML"),
+    live_output: str | None = typer.Option(
+        None, "--live-output", help="Paid DeepSeek High run, at least 207 calls for a fresh run"
+    ),
+):
+    """Replay 23 GGROUP windows and paired customer-momentum reviews offline by default."""
+    from tradingagents.strategies.decision_review import run
+
+    try:
+        run(DEFAULT_CONFIG, output=output, live_output=live_output, emit=typer.echo)
+    except (OSError, ValueError, KeyError) as exc:
+        raise typer.BadParameter(str(exc)) from None
+
+
+@app.command()
+def us_momentum(
+    revision: bool = typer.Option(
+        False, "--revision", help="Use dated EPS revisions and earnings calendar"
+    ),
+    saved: str | None = typer.Option(None, "--saved", help="Saved two-date JSON or JSON.GZ"),
+    output: str | None = typer.Option(
+        None, "--live-output", help="New paid run or resume directory"
+    ),
+):
+    """Score the GGROUP earnings ranking. Offline unless --live-output is specified."""
+    from tradingagents.strategies.pulse import run
+
+    try:
+        run(DEFAULT_CONFIG, saved=saved, output=output, emit=typer.echo, revision=revision)
+    except (OSError, ValueError, KeyError) as exc:
+        raise typer.BadParameter(str(exc)) from None
+
+
+@app.command()
+def us_event(
+    strategy: str = typer.Argument("v20", help="v20 or v17b1, GGROUP 25"),
+    saved: str | None = typer.Option(None, "--saved", help="Saved forecast JSONL or JSONL.GZ"),
+    output: str | None = typer.Option(None, "--live-output", help="New folder for 150 paid graph runs"),
+):
+    """Compare event-aware GGROUP probabilities and returns. Offline unless --live-output is used."""
+    from tradingagents.strategies.event_replay import run
+
+    try:
+        run(strategy, DEFAULT_CONFIG, saved=saved, output=output, emit=typer.echo)
+    except (OSError, ValueError, KeyError) as exc:
+        raise typer.BadParameter(str(exc)) from None
+
+
+@app.command()
+def us_fund(
+    strategy: str = typer.Argument("v20", help="v20 or v17b1, GGROUP 25"),
+    saved: str | None = typer.Option(None, "--saved", help="One offline portfolio JSON"),
+    output: str | None = typer.Option(None, "--live-output", help="New directory for a paid simulation"),
+    no_reasoning: bool = typer.Option(False, "--no-reasoning", help="Disable optional reasoning on OpenRouter"),
+):
+    """Compare A–E offline by default. No broker connection or order placement."""
+    from tradingagents.strategies.fund_replay import run
+
+    try:
+        run(
+            strategy, {**DEFAULT_CONFIG, "openrouter_no_reasoning": no_reasoning},
+            output=output, saved=saved, emit=typer.echo,
+        )
+    except (OSError, ValueError, KeyError) as exc:
+        raise typer.BadParameter(str(exc)) from None
+
+
+@app.command()
+def us_strategy(
+    strategy: str = typer.Argument("v20", help="v20, v17b1, v20-ggroup, v20-ggroup25 or v17b1-ggroup25"),
+    date: str | None = typer.Option(None, "--date", help="Exact signal date, YYYY-MM-DD"),
+    ticker: str | None = typer.Option(None, "--ticker", help="Run one selected stock through the LLM"),
+    preview: bool = typer.Option(False, "--preview", help="Show analyst prompts offline"),
+    mode: Annotated[GraphMode, typer.Option("--mode")] = GraphMode.RESEARCH,
+    no_reasoning: bool = typer.Option(False, "--no-reasoning", help="Disable optional reasoning on OpenRouter"),
+    forecast_horizon: int | None = typer.Option(None, "--forecast-horizon", min=1),
+    baseline: bool = typer.Option(False, "--baseline", help="Replay the two rule-based books offline"),
+    backtest: str | None = typer.Option(None, "--backtest", help="Review every selected name and save to a new CSV"),
+    allocation: str = typer.Option("auto", "--allocation", help="auto, review, bounded or legacy sizing for US forecasts"),
+    forecasts: str | None = typer.Option(None, "--forecasts", help="Replay a saved forecast CSV offline"),
+):
+    """Screen dated US books offline or run a forecast with bundled evidence."""
+    from tradingagents.strategies.runner import run
+
+    try:
+        run(
+            strategy, {**DEFAULT_CONFIG, "openrouter_no_reasoning": no_reasoning},
+            day=date, ticker=ticker, preview=preview, mode=mode,
+            horizon=forecast_horizon, baseline=baseline, backtest=backtest, forecasts=forecasts, allocation=allocation, emit=typer.echo,
+        )
+    except (OSError, ValueError, KeyError) as exc:
+        raise typer.BadParameter(str(exc)) from None
+
+
+@app.command()
 def weight_backtest(
     ticker: str = typer.Argument(..., help="Single stock ticker, e.g. AAPL"),
     start: str = typer.Option(..., "--start", help="Start date for the first analysis, YYYY-MM-DD"),
