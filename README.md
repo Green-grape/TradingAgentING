@@ -102,6 +102,16 @@ tradingagents weight-backtest AAPL --start 2026-12-10 --end 2026-12-18 \
 
 The analysis report goes under `.tradingagent/results/reports/`. Each weight backtest writes `trades.csv` and `summary.json` under `.tradingagent/results/weight_backtest/<run_id>/`. [Mode rules](#execution-modes) · [Backtest options](#evaluating-decisions-over-time)
 
+### GGROUP 25개사 투자 판단 재심과 고객 모멘텀
+
+```sh
+tradingagents us-review --output results/ggroup-review
+```
+
+저장된 DeepSeek High 판단으로 23개 구간의 수익률, 상승·초과 Brier, 순위상관, 거래처별 관측 기록을 검증합니다. 새 폴더에 CSV 5개와 한국어 HTML 보고서를 저장합니다. 기본 실행에는 API 키가 필요 없습니다.
+
+[전략, 결과와 재현 방법](DECISION_REVIEW_KO.md)에서 575건의 기본 실험과 150건의 고객 모멘텀 추가 검토를 구분해 설명합니다. 아래 두 달 실험과 평가 기간, 투자 비중 및 비용 계산 방식이 다릅니다.
+
 ### 실적 발표·EPS 전망 수정 재검증
 
 ```sh
